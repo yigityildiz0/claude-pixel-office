@@ -55,6 +55,10 @@ In the Claude desktop app and in VS Code the pane opens by itself when a session
 - **Outside agents are missing.** Agents started from the shell are picked up from the command that starts them. Agents in other terminals and apps need Burette (Cetvel) installed and running, because the office reads its snapshot file.
 - **Compaction runs twice or never.** Only one of this mod and the usage band mod compacts; both show the same setting. Check it in either place.
 
+## New models: keep it current
+
+> **Important.** The office draws each desk from the model it reads (for example from Codex's config). When new models arrive on Codex or another platform, the office has to be told about them so their desks, names and looks show correctly. Update the mod first. If a new model still appears wrong or blank, ask your AI assistant (Claude Code, Codex or similar) to add it to the mod; it can fix it when asked. Models change often, so this is expected maintenance.
+
 ## Privacy
 
 - Everything runs locally. The mod makes no network requests and starts no processes.

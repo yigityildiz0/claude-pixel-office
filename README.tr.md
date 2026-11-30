@@ -55,6 +55,10 @@ Claude masaüstü uygulamasında ve VS Code'da panel oturum başlarken kendiliğ
 - **Dış ajanlar görünmüyor.** Kabuktan başlattığın ajanlar, onları başlatan komuttan algılanır. Başka terminal ve uygulamalardaki ajanlar için Cetvel'in kurulu ve çalışıyor olması gerekir; ofis onun anlık dosyasını okur.
 - **Sıkıştırma iki kez ya da hiç çalışmıyor.** Bu mod ile kullanım bandı modundan yalnız biri sıkıştırır; ikisi de aynı ayarı gösterir. Ayarı herhangi birinde kontrol et.
 
+## Yeni modeller: güncel tutun
+
+> **Önemli.** Ofis her masayı okuduğu modele göre çizer (örneğin Codex ayarından). Codex'te ya da başka bir platformda yeni modeller geldiğinde, masaları, adları ve görünümleri doğru çıksın diye ofise de bildirilmeleri gerekir. Önce modu güncelleyin. Yeni bir model hâlâ yanlış ya da boş görünüyorsa yapay zekâ asistanınızdan (Claude Code, Codex vb.) modu eklemesini isteyin; istendiğinde düzeltir. Modeller sık değiştiği için bu normal bir bakım adımıdır.
+
 ## Gizlilik
 
 - Her şey yerelde çalışır. Mod ağa istek göndermez ve süreç başlatmaz.

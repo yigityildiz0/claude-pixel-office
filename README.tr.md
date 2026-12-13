@@ -308,6 +308,7 @@ Katkı notları [AGENTS.md](AGENTS.md)'de. Depo kökünde `claude plugin validat
 
 - [Kadran](https://github.com/yigityildiz0/kadran) (önceki adı Cetvel / Burette): bütün yapay zekâ limitleri tek kadranda; ajan anlık görüntüsü ve maliyet dosyası bu ofisi besler.
 - [Kota bandı](https://github.com/yigityildiz0/claude-usage-band): istem kutusunun üstündeki kullanım bandı; oto-sıkıştırma ayarını ve tahminini paylaşır.
+- [Orkestra](https://github.com/yigityildiz0/orkestra): her alt görev için model, efor ve platform seçen Claude Code skill'i; bu ofis işçilerinin nerede oturduğunu gösterir.
 - Yazarın diğer projeleri: [github.com/yigityildiz0](https://github.com/yigityildiz0).
 
 ## Lisans

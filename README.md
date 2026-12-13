@@ -308,6 +308,7 @@ Notes for contributors are in [AGENTS.md](AGENTS.md). From the repository root, 
 
 - [Kadran](https://github.com/yigityildiz0/kadran) (formerly Cetvel / Burette): every AI limit on one dial; its agent snapshot and cost file feed this office.
 - [Usage band](https://github.com/yigityildiz0/claude-usage-band): the usage band above the prompt box; it shares the auto-compaction setting and its forecast.
+- [Orkestra](https://github.com/yigityildiz0/orkestra): a Claude Code skill that picks the model, effort and platform for each sub-task; this office shows where its workers sit.
 - More from the author: [github.com/yigityildiz0](https://github.com/yigityildiz0).
 
 ## License

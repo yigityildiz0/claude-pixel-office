@@ -461,6 +461,13 @@ No. The mod never calls a model and adds nothing to the system prompt. It only r
 </details>
 
 <details>
+<summary><b>The office says 37 % context, Claude's bar says 62 %. Which one is right?</b></summary>
+
+Both, over different windows. Claude's own bar divides the tokens by its **compaction window** (597K under `auto`; 400K if you set it so). The office divides by the **model's window** (1M). Where the two differ, the office shows both, e.g. *%37* and *Claude'da %62*. To make them equal, choose the model's own window in the app's auto-compaction setting; then only one figure is shown.
+
+</details>
+
+<details>
 <summary><b>Are the dollar amounts my bill?</b></summary>
 
 No. **BUGÜN**, **BU SOHBET** and the **Maliyet** tab show what the tokens would cost at API list prices. On a subscription that is an equivalent, not a charge. Prices live in one place, `hooks/fiyat.ts`.
@@ -602,7 +609,7 @@ claude plugin test .
 node --test scripts/maliyet-tara.test.mjs
 ```
 
-All must pass before a change is done (2.5.2: 211 plugin tests, 8 scanner tests).
+All must pass before a change is done (2.5.3: 216 plugin tests, 8 scanner tests).
 
 ## Related projects
 

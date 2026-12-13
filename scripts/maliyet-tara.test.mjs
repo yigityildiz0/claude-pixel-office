@@ -5,8 +5,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
-const SCRIPT = new URL('./maliyet-tara.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+// (decoded: a folder with a space or a non-ASCII letter in its name is a valid place to run it from)
+const SCRIPT = fileURLToPath(new URL('./maliyet-tara.mjs', import.meta.url))
 const dir = mkdtempSync(join(tmpdir(), 'maliyet-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 

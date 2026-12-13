@@ -27,7 +27,7 @@ import { CX_LIST_MS, CX_WORK_MS, codexAgent, dayFolders, mergeAgents, readRollou
 import { dayTotal, ownSpend, type DayRecord } from './gunluk'
 import { agentsOfConversations, agentsOfProcesses, claimOf, dropDuplicated, newTrack, PROCESS_ARGV, readProcessRows, readSharedProcs, TASKLIST_LOOKS, trackProcesses, watchedSig, withClaim, type ProcRow } from './surec'
 import { HOST_ARGV, OWN_READ_MS, carryClaim, isForeign, isForeignBranch, isMine, loadOthers, ownFileName, parseOwn, pruneOwn, readHostPid, saveOwn, viaOfCall, type ClaimMemo, type Own, type OwnCache } from './sahiplik'
-import { breakdownHud, hudSvg, isBusy, useHudTheme } from './hud'
+import { breakdownHud, claudeTag, hudSvg, isBusy, useHudTheme } from './hud'
 import { ARRIVAL_WINDOW_MS, ARRIVE_MS, LEAVE_MS, layoutOffice, movesOu, nextHint, trackMoves } from './layout'
 import type { Box, LayoutHint, Move, MoveState, OfficeLayout } from './layout'
 import {
@@ -76,7 +76,7 @@ import {
 } from './logic'
 import type { Sample } from './logic'
 import { HOUR, MIN, capMap, capSet, healthLine, healthOf, makeGate, stretch, sweepIfDue, type Health, type SweepRule } from './kaynak'
-import { ENGINE_GRACE, FORECAST_FILE, engineAtOf, engineHolds, isAlive, pctOverrideOf, readShared, readSharedFile, sharedHealth, sweepShared, writeShared } from './shared'
+import { ENGINE_GRACE, FORECAST_FILE, claudePctOf, engineAtOf, engineHolds, isAlive, pctOverrideOf, readShared, readSharedFile, sharedHealth, sweepShared, writeShared } from './shared'
 import { L, getLang, setLang, t, tx } from './dil'
 import { PRICE_DATE } from './fiyat'
 import { boundsOf, combine, parseKadranCost, parseScan, usdText, type KadranCost } from './maliyet'
@@ -710,6 +710,12 @@ async function chatOf($: $): Promise<string> {
 /** The engine's own override of its threshold, if set in this process's environment. */
 const readPctOverride = async ($: $): Promise<number | undefined> => pctOverrideOf(await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE').catch(() => undefined))
 
+/** Claude's own compaction window, kept where the gauge reads it (it differs from the model's under 'auto'). */
+async function setClaudeWindow($: $, raw: number | undefined): Promise<void> {
+  const win = typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : undefined
+  await update($, usageA, u => (u.ctxClaudeWindow === win ? u : { ...u, ctxClaudeWindow: win }))
+}
+
 /** The % at which the engine compacts by itself (mid-turn too), read at most once a minute: a local estimate, no tokens. */
 async function readEngineAt($: $): Promise<number | undefined> {
   const now = await $.clock.now()
@@ -718,6 +724,7 @@ async function readEngineAt($: $): Promise<number | undefined> {
   try {
     const usage = await $.session.usage({ breakdown: 'summary' })
     engineAt = engineAtOf(usage.context.breakdown, usage.context.window, await readPctOverride($))
+    await setClaudeWindow($, usage.context.breakdown?.rawMaxTokens).catch(() => undefined)
   } catch {
     engineAt = undefined
   }
@@ -1799,11 +1806,13 @@ async function refreshBreakdown($: $): Promise<void> {
   const win = usage.context.window > 0 ? usage.context.window : b.maxTokens
   engineAt = engineAtOf(b, win, await readPctOverride($))
   engineAtT = now
+  await setClaudeWindow($, b.rawMaxTokens).catch(() => undefined)
   const value: Breakdown = {
     at: now,
     total: b.totalTokens,
     max: win,
     pct: (100 * b.totalTokens) / Math.max(1, win),
+    claudePct: claudePctOf(b.totalTokens, win, b.rawMaxTokens),
     model: b.model,
     autocompact: engineAt,
     categories: b.categories.map(c => ({ name: c.name, tokens: c.tokens, color: c.color, kind: c.kind })),
@@ -4169,7 +4178,7 @@ export const register: Register = (on, options) => {
           <Text weight="bold" color="#FDBA74">{`${tx('CLAUDE OFİS', 'CLAUDE OFFICE')} · ${busy ? L('Çalışıyor') : L('Boşta')}`}</Text>
           <Text color="#CBD5E1">{`${L('Patron')}: ${bossW ? L(activityLabel(bossW)) : L('Boşta')} — ${L(bossW?.bubble ?? '')}`}</Text>
           <Text color={level(usage.ctxPct).color}>
-            {`${tx('Bağlam', 'Context')} %${Math.round(usage.ctxPct ?? 0)} (${fmtTokens(usage.ctxTokens)} / ${fmtTokens(usage.ctxWindow)})${usage.limits
+            {`${tx('Bağlam', 'Context')} %${Math.round(usage.ctxPct ?? 0)} (${fmtTokens(usage.ctxTokens)} / ${fmtTokens(usage.ctxWindow)})${claudeTag(usage)}${usage.limits
               .map(l => ` · ${limitLabel(l.kind)} %${Math.round(l.pct)}`)
               .join('')}`}
           </Text>

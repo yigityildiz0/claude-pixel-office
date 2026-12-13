@@ -22,7 +22,7 @@ const clamp = (v: number, a: number, b: number): number => Math.max(a, Math.min(
 
 /** What the rack shows: the context, the plan's windows (as the office reads them), a lock. */
 export type GaugeInput = {
-  ctx: { pct: number | undefined; tokens?: number; window?: number; autoAt?: number; autoMotor?: boolean; history?: readonly number[]; drainAt?: number; overflow?: boolean }
+  ctx: { pct: number | undefined; claudePct?: number; tokens?: number; window?: number; autoAt?: number; autoMotor?: boolean; history?: readonly number[]; drainAt?: number; overflow?: boolean }
   /** the plan's windows the batteries show (at most two: 5-hour + week on Max, week + a per-model counter on Ultra) */
   cells: readonly P.Lim[]
   /** the window the pace ring follows: the shortest one that binds every model */
@@ -115,7 +115,7 @@ function gaugesOf(d: GaugeInput, c: DrawCtx): Gauge[] {
     labels: forms(t('BAĞLAM DOLULUĞU'), t('BAĞLAM')),
     aspect: 0.56,
     art: (b, cc) => coolerArt(b, d.ctx, used, cc),
-    tip: t('Bağlam: penceresinin {p} dolu{x}', { p: pct(used), x: d.ctx.tokens !== undefined ? ` (${tok(d.ctx.tokens)}${d.ctx.window ? ` / ${tok(d.ctx.window)}` : ''})` : '' }) + (d.ctx.autoAt ? t(d.ctx.autoMotor ? ' · kesikli çizgi: Claude sıkıştırır {p}' : ' · kesikli çizgi: oto-sıkıştırma {p}', { p: pct(d.ctx.autoAt) }) : ''),
+    tip: t('Bağlam: penceresinin {p} dolu{x}', { p: pct(used), x: d.ctx.tokens !== undefined ? ` (${tok(d.ctx.tokens)}${d.ctx.window ? ` / ${tok(d.ctx.window)}` : ''})` : '' }) + (d.ctx.claudePct !== undefined ? ` · ${t("Claude'da {p}", { p: pct(d.ctx.claudePct) })}` : '') + (d.ctx.autoAt ? t(d.ctx.autoMotor ? ' · kesikli çizgi: Claude sıkıştırır {p}' : ' · kesikli çizgi: oto-sıkıştırma {p}', { p: pct(d.ctx.autoAt) }) : ''),
   })
   for (const l of d.cells.slice(0, 2)) {
     const left = remOf(l)

@@ -266,6 +266,8 @@ export type Usage = {
   ctxPct?: number
   ctxTokens?: number
   ctxWindow: number
+  /** Claude's own compaction window (its context bar divides by this one), when it differs from the model's */
+  ctxClaudeWindow?: number
   limits: LimitReading[]
   usd?: number
   at: number
@@ -307,6 +309,8 @@ export type Breakdown = {
   pct: number
   model: string
   autocompact?: number
+  /** the % Claude's own context bar reads (its compaction window), when that differs from `pct` */
+  claudePct?: number
   categories: BreakdownRow[]
   memory: BreakdownItem[]
   mcp: BreakdownItem[]

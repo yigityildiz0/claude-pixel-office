@@ -8,6 +8,7 @@ import { layoutOffice } from './layout'
 import { dil, pct, t } from './dil'
 import { genelPencereler, kalanPct, planSekli } from './kota'
 import { MASCOT_INFO, clip, esc, fmtTokens, forecast, mascotFor } from './logic'
+import { claudePctOf } from './shared'
 import type { Forecast, Sample } from './logic'
 import { STYLE, actCapFor, capFps, phaseLock, preferActs, sceneBg, sceneParts, svgNodes, withDefs } from './scene'
 
@@ -223,7 +224,8 @@ function buildHud(input: HudInput, L: OfficeLayout, W: number, H: number, lite: 
   const crewAlt = mix.length > 0 ? `Ekip: ${mix.map(([kind, n]) => `${n} ${kindName(kind)}`).join(', ')}.` : ''
   const chatter = input.talks ? input.talks.filter(t => now - t.t <= 60_000 && t.t <= now).length : undefined
   const chatAlt = chatter === undefined ? '' : chatter > 0 ? `Son 60 sn'de ${chatter} mesajlaşma.` : `Son 60 sn'de mesajlaşma yok.`
-  const alt = [scene.alt, t('Bağlam {p}.', { p: usage.ctxPct === undefined ? '—' : pct(usage.ctxPct) }), lim(t('5 saat'), five), lim(t('Haftalık'), week), crewAlt, chatAlt].filter(Boolean).join(' ')
+  const claudeAlt = claudeTag(usage).replace(' · ', ' ')
+  const alt = [scene.alt, t('Bağlam {p}.', { p: usage.ctxPct === undefined ? '—' : pct(usage.ctxPct) }) + (claudeAlt ? `${claudeAlt}.` : ''), lim(t('5 saat'), five), lim(t('Haftalık'), week), crewAlt, chatAlt].filter(Boolean).join(' ')
 
   // (the characters, the activities and the icons went in last, only as many as fit under the surface's limit)
   return { svg: scene.svg, alt, width: W, height: H, lite, dropped: scene.dropped }
@@ -265,6 +267,13 @@ function panel(x: number, y: number, w: number, h: number, title?: string, accen
   return out
 }
 
+/** ' · Claude'da %62': the second figure Claude's own bar reads (its compaction window is the smaller one), else ''. */
+export function claudeTag(u: Pick<Usage, 'ctxTokens' | 'ctxWindow' | 'ctxClaudeWindow'>): string {
+  const p = claudePctOf(u.ctxTokens, u.ctxWindow, u.ctxClaudeWindow)
+
+  return p === undefined ? '' : ` · ${t("Claude'da {p}", { p: pct(p) })}`
+}
+
 export function breakdownHud(b: Breakdown, width: number): { svg: string; alt: string; width: number; height: number } {
   const W = Math.round(Math.max(340, Math.min(3200, width)))
   const used = b.categories.filter(c => c.kind === 'used' && c.tokens > 0).sort((x, y) => y.tokens - x.tokens)
@@ -278,7 +287,9 @@ export function breakdownHud(b: Breakdown, width: number): { svg: string; alt: s
   const topH = 120 + Math.ceil(used.length / (iw >= 700 ? 3 : 2)) * 26
   parts.push(panel(PAD, PAD, iw, topH, `BAĞLAM DÖKÜMÜ · ${prettyModel(b.model)}`, C.cyan))
   parts.push(text(PAD + 18, PAD + 58, `%${Math.round(b.pct)}`, 26, C.text, `${MONO} font-weight="800"`))
-  parts.push(text(PAD + 100, PAD + 58, `${fmtTokens(b.total)} / ${fmtTokens(b.max)} token`, 14, C.muted, MONO))
+  // (the second figure only where the line has room: the narrowest pane keeps its old line)
+  const claudeNote = b.claudePct !== undefined ? ` · ${t("Claude'da {p}", { p: pct(b.claudePct) })}` : ''
+  parts.push(text(PAD + 100, PAD + 58, `${fmtTokens(b.total)} / ${fmtTokens(b.max)} token${W >= 480 ? claudeNote : ''}`, 14, C.muted, MONO))
   let x = PAD + 18
   const bw = iw - 36
   parts.push(`<rect x="${x}" y="${PAD + 72}" width="${bw}" height="14" rx="7" fill="${C.track}"/>`)
@@ -323,5 +334,5 @@ export function breakdownHud(b: Breakdown, width: number): { svg: string; alt: s
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><style>${STYLE}</style><defs>${hudDefs()}</defs>` +
     `<rect width="${W}" height="${H}" rx="16" fill="${C.bg}"/>${parts.join('')}</svg>`
 
-  return { svg, alt: `Bağlam %${Math.round(b.pct)}: ${used.map(c => `${categoryName(c.name)} ${fmtTokens(c.tokens)}`).join(', ')}`, width: W, height: H }
+  return { svg, alt: `Bağlam %${Math.round(b.pct)}${claudeNote.replace(' · ', ', ')}: ${used.map(c => `${categoryName(c.name)} ${fmtTokens(c.tokens)}`).join(', ')}`, width: W, height: H }
 }

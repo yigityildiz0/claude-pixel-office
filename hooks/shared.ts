@@ -97,6 +97,17 @@ export function engineAtOf(b: { autoCompactThreshold?: number; isAutoCompactEnab
 /** Whether the engine compacts first (its threshold at or below the mod's %) and is still within its grace at `pct`. */
 export const engineHolds = (engineAt: number | undefined, at: number, pct: number): boolean => engineAt !== undefined && engineAt <= at && pct < engineAt + ENGINE_GRACE
 
+/**
+ * What Claude's own context bar reads: the tokens over ITS compaction window (`breakdown.rawMaxTokens`: 597K under
+ * 'auto', 400K if set so), not the model's. Undefined when the two windows agree (within 5 %) or either is unknown,
+ * so the office shows a second figure only where it differs from its own.
+ */
+export function claudePctOf(tokens: number | undefined, modelWindow: number, claudeWindow: number | undefined): number | undefined {
+  if (tokens === undefined || !(modelWindow > 0) || claudeWindow === undefined || !(claudeWindow > 0) || claudeWindow >= modelWindow * 0.95) return undefined
+
+  return Math.min(999, Math.max(0, Math.round((100 * tokens) / claudeWindow)))
+}
+
 // The limits' forecast, account wide (`kota-tahmin.json`): kota-bandi writes what it forecast, piksel-ofis reads it,
 // so the two mods never tell two stories for one window. One small file, last writer wins (every chat sees one account).
 export const FORECAST_FILE = 'kota-tahmin.json'

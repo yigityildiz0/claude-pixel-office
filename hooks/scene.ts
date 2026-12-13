@@ -41,6 +41,7 @@ import type { Box, Cell, Move, OfficeLayout, Pt } from './layout'
 import { ARRIVAL_WINDOW_MS, COFFEE_AFTER_MS, DESK_GEOM, LEAVE_MS, bossSpotFor, deskFrame, deskModuleBox, layoutOffice, pathLen, route, walkMs } from './layout'
 import { adGoster, dil, t, tx } from './dil'
 import { gaugeRack } from './gauges'
+import { claudePctOf } from './shared'
 import { genelPencereler, kisaPencere, limitHucre, limitKisa, limitLabel, pilHucreleri, planSekli } from './kota'
 import { THINK_LABEL, activityLabel, agentCounts, clip, dayKey, effortLevel, effortWord, esc, splitEffort, fatigue, forecast, hash, istanbul, mascotFor, modelLabel, modelShortLabel, n1, pick } from './logic'
 import type { Sample } from './logic'
@@ -1090,6 +1091,7 @@ function gauges(k: K, box: Box): string {
     {
       ctx: {
         pct: input.usage.ctxPct === undefined ? undefined : Math.max(0, Math.min(100, input.usage.ctxPct)),
+        claudePct: claudePctOf(input.usage.ctxTokens, input.usage.ctxWindow, input.usage.ctxClaudeWindow),
         tokens: input.usage.ctxTokens,
         window: input.usage.ctxWindow,
         autoAt: input.autoCompactAt,

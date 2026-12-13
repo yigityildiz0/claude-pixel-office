@@ -2,6 +2,12 @@
 
 All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
 
+## 2.5.3 (2026-12-13)
+
+### Fixed
+- **Two bars, two percentages.** Claude's own context bar divides by its compaction window (597K under `auto`, 400K if set so), the office by the model's window (1M): the same chat read 37 % in one and 62 % in the other. Where the two windows differ, the office now names both: *Claude'da %62* beside its own %37, in the water cooler's tip, the text line, the screen-reader text and the Context tab. Where they are equal, nothing is added. Its own figure and the compaction thresholds are unchanged.
+- 216 tests pass; not yet tried live in the desktop app.
+
 ## 2.5.2 (2026-12-13)
 
 ### Fixed

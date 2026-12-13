@@ -461,6 +461,13 @@ Hayır. Mod hiçbir modeli çağırmaz ve sistem istemine bir şey eklemez. Yaln
 </details>
 
 <details>
+<summary><b>Ofis %37 bağlam diyor, Claude'un çubuğu %62. Hangisi doğru?</b></summary>
+
+İkisi de, ama farklı pencereler üzerinden. Claude'un kendi çubuğu tokenları **sıkıştırma penceresine** böler (`auto` modunda 597K; öyle ayarladıysan 400K). Ofis ise **modelin penceresine** böler (1M). İkisi farklıysa ofis ikisini birden gösterir: örneğin *%37* ve *Claude'da %62*. Eşitlemek için uygulamanın oto-sıkıştırma ayarında modelin kendi penceresini seç; o zaman tek rakam görünür.
+
+</details>
+
+<details>
 <summary><b>Dolar tutarları faturam mı?</b></summary>
 
 Hayır. **BUGÜN**, **BU SOHBET** ve **Maliyet** sekmesi, tokenların API liste fiyatlarıyla ne tutacağını gösterir. Abonelikte bu bir karşılıktır, ödenen ücret değildir. Fiyatlar tek yerdedir: `hooks/fiyat.ts`.
@@ -602,7 +609,7 @@ claude plugin test .
 node --test scripts/maliyet-tara.test.mjs
 ```
 
-Bir değişiklik bitmeden üçü de geçmelidir (2.5.2: 211 eklenti testi, 8 tarayıcı testi).
+Bir değişiklik bitmeden üçü de geçmelidir (2.5.3: 216 eklenti testi, 8 tarayıcı testi).
 
 ## Bağlantılı projeler
 

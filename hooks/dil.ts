@@ -485,6 +485,7 @@ export const EN: Readonly<Record<string, string>> = {
   '{d}g {h}sa': '{d}d {h}h',
   // —— HUD alternatif metni ——
   'Bağlam {p}.': 'Context {p}.',
+  "Claude'da {p}": 'in Claude {p}',
   'Ekip: {l}.': 'Team: {l}.',
   "Son 60 sn'de {n} mesajlaşma.": '{n} messages in the last 60 s.',
   "Son 60 sn'de mesajlaşma yok.": 'No messages in the last 60 s.',

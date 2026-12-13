@@ -13,13 +13,22 @@ export type DeskVariant = 'full' | 'compact' | 'mini'
 export type ObjId =
   | 'sign' | 'clock' | 'calendar' | 'scoreboard' | 'window0' | 'window1' | 'window2' | 'window3'
   | 'whiteboard' | 'cooler' | 'battery' | 'shredder' | 'bookshelf' | 'archive' | 'rack' | 'globe' | 'plant' | 'printer'
+  /** 2.1: the gauge rack (context, the plan's allowance, the pace ring): one box, drawn by gauges.ts */
+  | 'gauges'
 export type CellKind = 'desk' | 'free' | 'coffee' | 'lounge' | 'library' | 'archive' | 'rack' | 'meeting' | 'globe' | 'plants'
+/**
+ * 2.1: how the gauge rack is set: a standing cabinet in the boss's strip (a roomy office), a band
+ * on the wall under its row (a medium one), a one-line bar on the wall (a pane under 380 px).
+ */
+export type GaugeMode = 'cabinet' | 'band' | 'bar'
 /** One grid cell in serpentine order; `seat` is where a character's feet stand (ou), `lane` the y of its row's walkway. */
 export type Cell = { i: number; col: number; row: number; box: Box; kind: CellKind; seat: Pt; lane: number }
 export type LayoutHint = { topo: Topo; s: number; variant: DeskVariant; cols: number; rows: number; score: number; at: number }
 export type OfficeLayout = {
   W: number; H: number; s: number; SW: number; SH: number
   cls: RatioClass; topo: Topo; variant: DeskVariant; cols: number; rows: number
+  /** 2.1: where the gauge rack stands (its box is objects.gauges) */
+  gaugeMode: GaugeMode
   /** how much the desks (and their people) are drawn larger than the module, where the cells have room: 1–1.25 */
   deskScale: number
   charSize: number; bossSize: number
@@ -94,6 +103,51 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 /** The ticker band's height: at least 16 ou, and an 11 px line with room. */
 const tickerH = (s: number): number => Math.max(16, 11 / s + 5)
+
+// —— 2.1: the gauge rack ——
+/** A pane narrower than this (px) has the gauges as a one-line bar. */
+export const BAR_UNDER_PX = 380
+/** The smallest readable label (px) under a gauge's number, and the number's own size (px). */
+export const GAUGE_LABEL_PX = 7.5
+export const GAUGE_NUM_PX = 12
+/**
+ * The cabinet in the boss strip: its narrowest (four cells, each wide enough for a short label such as
+ * 'HAFTA KALAN' at the 7.5 px floor at this scale) and its widest (ou).
+ */
+const cabMin = (s: number): number => Math.max(228, cabCellsW(s))
+const CAB_MAX = 400
+/** A strip with room for the whiteboard, the desk, the shredder and the cabinet side by side (ou). */
+const stripCabMin = (s: number): number => 100 + 180 + 22 + cabMin(s) + 6 * 4 + 8
+/** The band on the wall: a gauge's art beside its number and label (ou, with the text's pixel floor). */
+export const bandH = (s: number): number => Math.max(54, (GAUGE_NUM_PX * 1.1 + GAUGE_LABEL_PX * 1.4) / s + 16)
+/** The bar of a narrow pane: a small art beside the number and label (ou). */
+export const barH = (s: number): number => Math.max(30, (11 * 1.05 + GAUGE_LABEL_PX * 1.3) / s + 7)
+/** The gap between the wall's row and its gauge band (ou). */
+const BAND_GAP = 4
+
+/**
+ * The cabinet in the boss column of a very wide office (S): the column's width less its margin, the glass,
+ * the lane and the shredder beside it (ou, bossColumn).
+ */
+const S_CAB_W = 290 - 6 - 4 - 20 - 26 - 3 * 4
+/** Four cells, each wide enough for a short label ('HAFTA KALAN') at the 7.5 px floor at this scale (ou). */
+const cabCellsW = (s: number): number => 4 * (58 / Math.max(0.1, s) + 8)
+
+/** Where the gauge rack goes in this topology at this pane width (px) and scene width (ou). */
+function gaugeModeOf(t: Topo, SW: number, Wpx: number): GaugeMode {
+  if (Wpx < BAR_UNDER_PX) return 'bar'
+  // the boss column's cabinet is a fixed width: at a small scale its cells are too narrow for a whole
+  // label ('HAFTA KA…'), so the rack hangs on the wall as a band instead
+  if (t === 'S') return S_CAB_W >= cabCellsW(Wpx / Math.max(1, SW)) ? 'cabinet' : 'band'
+  if (t === 'T' && SW >= stripCabMin(Wpx / Math.max(1, SW))) return 'cabinet'
+
+  return 'band'
+}
+
+/** How much the gauge rack adds to the wall's height (ou): nothing for a cabinet in the boss strip. */
+function rackH(mode: GaugeMode, s: number): number {
+  return mode === 'cabinet' ? 0 : (mode === 'band' ? bandH(s) : barH(s)) + BAND_GAP
+}
 
 export function ratioClass(r: number): RatioClass {
   return r >= 2.2 ? 'cok-genis' : r >= 1.4 ? 'genis' : r >= 0.85 ? 'kare' : r >= 0.55 ? 'uzun' : 'cok-dar'
@@ -182,30 +236,38 @@ export function bossSpotFor(boss: Worker | undefined): 'throne' | 'board' | 'shr
 
 // —— choosing the topology, scale and desk ——
 
-type Base = { wallH: number; bossH: number; colW: number; floor: Box }
+type Base = { wallH: number; bossH: number; colW: number; floor: Box; mode: GaugeMode }
 
-/** The zones at their base sizes, if they fit the scene at all. */
+/**
+ * The zones at their base sizes, if they fit the scene at all. 2.1: from the top the wall (its row,
+ * and under it the gauge band or bar where the boss strip has no room for the cabinet), the boss's
+ * room, the floor, and across the foot of the pane the live ticker.
+ */
 function compose(t: Topo, SW: number, SH: number, s: number): Base | undefined {
   const tk = tickerH(s)
+  const mode = gaugeModeOf(t, SW, SW * s)
+  const rack = rackH(mode, s)
   if (t === 'T') {
     if (SW < BOSS_T.w) return undefined
-    const top = WALL1 + tk + BOSS_T.h
-    if (SH - top <= PAD_TOP + PAD_BOTTOM) return undefined
+    const wallH = WALL1 + rack
+    const top = wallH + BOSS_T.h
+    if (SH - top - tk <= PAD_TOP + PAD_BOTTOM) return undefined
 
-    return { wallH: WALL1, bossH: BOSS_T.h, colW: 0, floor: { x: 0, y: top, w: SW, h: SH - top } }
+    return { wallH, bossH: BOSS_T.h, colW: 0, floor: { x: 0, y: top, w: SW, h: SH - top - tk }, mode }
   }
   if (t === 'Tn') {
     if (SW < BOSS_TN.w) return undefined
-    const wall = SW >= WALL_ONE_MIN ? WALL1 : WALL2
-    const top = wall + tk + BOSS_TN.h
-    if (SH - top <= PAD_TOP + PAD_BOTTOM) return undefined
+    const wallH = (SW >= WALL_ONE_MIN ? WALL1 : WALL2) + rack
+    const top = wallH + BOSS_TN.h
+    if (SH - top - tk <= PAD_TOP + PAD_BOTTOM) return undefined
 
-    return { wallH: wall, bossH: BOSS_TN.h, colW: 0, floor: { x: 0, y: top, w: SW, h: SH - top } }
+    return { wallH, bossH: BOSS_TN.h, colW: 0, floor: { x: 0, y: top, w: SW, h: SH - top - tk }, mode }
   }
-  if (SH < WALL1 + tk + COL_S.h) return undefined
+  const wallH = WALL1 + rack
+  if (SH < wallH + tk + COL_S.h) return undefined
   if (SW - COL_S.w < CORRIDOR + PAD_SIDE + DESK_GEOM.mini.w) return undefined
 
-  return { wallH: WALL1, bossH: 0, colW: COL_S.w, floor: { x: COL_S.w, y: WALL1 + tk, w: SW - COL_S.w, h: SH - WALL1 - tk } }
+  return { wallH, bossH: 0, colW: COL_S.w, floor: { x: COL_S.w, y: wallH, w: SW - COL_S.w, h: SH - wallH - tk }, mode }
 }
 
 type Grid = { c: number; r: number; score: number }
@@ -352,7 +414,7 @@ function wallRow(wall: Box, y: number, h: number, out: Placed, withScore: boolea
   }
 }
 
-/** The two-storey wall of a narrow office: sign, clock and a window above; whiteboard, calendar and scoreboard below. */
+/** The two-storey wall of a narrow office: sign, window and clock above; the whiteboard and the scoreboard below. */
 function wallTwo(wall: Box, out: Placed): void {
   const m = 6
   const inner = wall.w - 2 * m
@@ -369,28 +431,20 @@ function wallTwo(wall: Box, out: Placed): void {
   out.window0 = { x, y: y1, w: win, h: h1 }
   x += win + 6
   out.clock = { x, y: y1, w: clock, h: h1 }
-  const wb = inner * 0.42
-  const cal = Math.max(40, inner * 0.17)
-  const sc = inner - wb - cal - 12
+  const wb = inner * 0.5
+  const sc = inner - wb - 6
   x = wall.x + m
   out.whiteboard = { x, y: y2, w: wb, h: h2 }
   x += wb + 6
-  out.calendar = { x, y: y2, w: cal, h: h2 }
-  x += cal + 6
   out.scoreboard = { x, y: y2, w: sc, h: h2 }
 }
 
-const EXTRAS: ReadonlyArray<{ id: ObjId; w: number; hMax: number }> = [
-  { id: 'bookshelf', w: 48, hMax: Infinity },
-  { id: 'archive', w: 36, hMax: 84 },
-  { id: 'rack', w: 34, hMax: Infinity },
-  { id: 'globe', w: 30, hMax: 64 },
-  { id: 'printer', w: 40, hMax: 52 },
-  { id: 'plant', w: 24, hMax: 72 },
-]
-
-/** The boss strip across the office (T, Tn): whiteboard and cooler, the boss desk, battery and shredder, extras as room allows. */
-function bossStrip(zone: Box, withWb: boolean, out: Placed): Box {
+/**
+ * The boss strip across the office (T, Tn), left to right: the whiteboard, the boss desk, the shredder
+ * and (a roomy office) the gauge cabinet. 2.1: no numbered extras here any more; a wide strip has a
+ * plant at its left end and a bookshelf at its right as plain furniture (no numbers on them).
+ */
+function bossStrip(zone: Box, withWb: boolean, cabinet: boolean, s: number, out: Placed): Box {
   const m = 4
   const gap = 4
   const inner = zone.w - 2 * m
@@ -398,53 +452,54 @@ function bossStrip(zone: Box, withWb: boolean, out: Placed): Box {
   const hMax = zone.h - 4 - GLASS - BOSS_LANE
   const bottom = y0 + hMax
   const hk = clamp(zone.h / BOSS_T.h, 1, 1.4)
+  const CAB_MIN = cabMin(s)
   let wb = withWb ? 130 * hk : 0
-  let cooler = 34
   let desk = 216 * hk
-  let battery = 44
   let shredder = 26
-  const count = withWb ? 5 : 4
-  const fixed = () => wb + cooler + desk + battery + shredder + (count + 1) * gap
-  // a tight strip: the desk and the whiteboard give way first, then the cooler, the battery, the shredder
+  let cab = cabinet ? clamp(inner * 0.42, CAB_MIN, Math.max(CAB_MIN, CAB_MAX)) : 0
+  const count = (withWb ? 1 : 0) + 2 + (cabinet ? 1 : 0)
+  const fixed = () => wb + desk + shredder + cab + (count + 1) * gap
+  // a tight strip: the desk, the whiteboard and the cabinet give way first, then the shredder
   if (fixed() > inner) desk = Math.max(180, desk - (fixed() - inner))
   if (fixed() > inner && withWb) wb = Math.max(100, wb - (fixed() - inner))
-  if (fixed() > inner) cooler = Math.max(28, cooler - (fixed() - inner))
-  if (fixed() > inner) battery = Math.max(38, battery - (fixed() - inner))
+  if (fixed() > inner && cabinet) cab = Math.max(CAB_MIN, cab - (fixed() - inner))
   if (fixed() > inner) shredder = Math.max(22, shredder - (fixed() - inner))
   if (fixed() > inner) desk = Math.max(120, desk - (fixed() - inner))
-  // the left wing reads outward from the desk: cooler, whiteboard; the right: battery, shredder
-  const leftW: Array<{ id: ObjId; w: number; h: number }> = [{ id: 'cooler', w: cooler, h: hMax }]
-  if (withWb) leftW.push({ id: 'whiteboard', w: wb, h: hMax })
-  const rightW: Array<{ id: ObjId; w: number; h: number }> = [
-    { id: 'battery', w: battery, h: hMax },
-    { id: 'shredder', w: shredder, h: Math.min(hMax, 64) },
-  ]
+  const leftW: Array<{ id: ObjId; w: number; h: number }> = withWb ? [{ id: 'whiteboard', w: wb, h: hMax }] : []
+  const rightW: Array<{ id: ObjId; w: number; h: number }> = [{ id: 'shredder', w: shredder, h: Math.min(hMax, 64) }]
+  if (cabinet) rightW.push({ id: 'gauges', w: cab, h: hMax })
+  // plain furniture where the strip has room to spare: a plant at the far left, a bookshelf at the far right
   let room = inner - fixed()
-  for (const ex of EXTRAS) {
-    if (room < ex.w + gap) continue
-    const it = { id: ex.id, w: ex.w, h: Math.min(hMax, ex.hMax) }
-    const lsum = leftW.reduce((a, x) => a + x.w, 0)
-    const rsum = rightW.reduce((a, x) => a + x.w, 0)
-    if (ex.id === 'printer') rightW.unshift(it)
-    else if (lsum <= rsum) leftW.push(it)
-    else rightW.push(it)
-    room -= ex.w + gap
+  if (room >= 60) {
+    leftW.unshift({ id: 'plant', w: 26, h: Math.min(hMax, 64) })
+    room -= 26 + gap
   }
-  const left = leftW.slice().reverse()
-  const lsum = left.reduce((a, x) => a + x.w, 0) + left.length * gap
+  if (room >= 120) rightW.push({ id: 'bookshelf', w: 46, h: hMax })
+  const lsum = leftW.reduce((a, x) => a + x.w, 0) + leftW.length * gap
   const rsum = rightW.reduce((a, x) => a + x.w, 0) + rightW.length * gap
   // the desk in the middle when both wings fit beside it, else pushed aside
   let dx = zone.x + zone.w / 2 - desk / 2
   if (dx - (zone.x + m) < lsum) dx = zone.x + m + lsum
   if (zone.x + zone.w - m - (dx + desk) < rsum) dx = Math.max(zone.x + m + lsum, zone.x + zone.w - m - rsum - desk)
-  spread(left, zone.x + m, dx, bottom, out)
-  spread(rightW, dx + desk, zone.x + zone.w - m, bottom, out)
+  // the wings sit close to the desk (the slack goes to the strip's ends, not between the pieces)
+  pack(leftW, dx - gap, bottom, -1, gap, out)
+  pack(rightW, dx + desk + gap, bottom, 1, gap, out)
 
   return { x: dx, y: y0, w: desk, h: hMax }
 }
 
-/** The boss column of a very wide office (S): the boss desk, the whiteboard, and a row of cooler, battery, shredder, bookshelf. */
-function bossColumn(zone: Box, out: Placed): Box {
+/** Boxes side by side from `x0` outward (dir 1 to the right, -1 to the left), `gap` apart, standing on `yBottom`. */
+function pack(items: ReadonlyArray<{ id: ObjId; w: number; h: number }>, x0: number, yBottom: number, dir: 1 | -1, gap: number, out: Placed): void {
+  let x = x0
+  for (const it of dir === 1 ? items : [...items].reverse()) {
+    const left = dir === 1 ? x : x - it.w
+    out[it.id] = { x: left, y: yBottom - it.h, w: it.w, h: it.h }
+    x = dir === 1 ? x + it.w + gap : x - it.w - gap
+  }
+}
+
+/** The boss column of a very wide office (S): the boss desk, the whiteboard, and a row of the shredder and the gauge cabinet. */
+function bossColumn(zone: Box, cabinet: boolean, out: Placed): Box {
   const m = 6
   const laneRoom = 20
   const w = zone.w - m - GLASS - laneRoom
@@ -458,52 +513,21 @@ function bossColumn(zone: Box, out: Placed): Box {
   out.whiteboard = { x: zone.x + m, y: y0 + dh + 4, w, h: wh }
   const rowY = y0 + dh + 4 + wh + 4
   const bottom = rowY + rh
-  const row: Array<{ id: ObjId; w: number; h: number }> = [
-    { id: 'cooler', w: 34, h: rh },
-    { id: 'battery', w: 44, h: rh },
-    { id: 'shredder', w: 26, h: Math.min(rh, 64) },
-    { id: 'bookshelf', w: 48, h: rh },
-  ]
-  let room = w - row.reduce((a, x) => a + x.w, 0) - (row.length + 1) * 4
-  for (const ex of EXTRAS) {
-    if (ex.id === 'bookshelf' || room < ex.w + 4) continue
-    row.push({ id: ex.id, w: ex.w, h: Math.min(rh, ex.hMax) })
-    room -= ex.w + 4
-  }
+  const row: Array<{ id: ObjId; w: number; h: number }> = [{ id: 'shredder', w: 26, h: Math.min(rh, 64) }]
+  if (cabinet) row.push({ id: 'gauges', w: w - 26 - 3 * 4, h: rh })
+  else row.push({ id: 'bookshelf', w: 46, h: rh })
   spread(row, zone.x + m, zone.x + m + w, bottom, out)
 
   return desk
 }
 
-const FILLER_ORDER: ReadonlyArray<{ kind: CellKind; obj?: ObjId }> = [
-  { kind: 'lounge' },
-  { kind: 'library', obj: 'bookshelf' },
-  { kind: 'archive', obj: 'archive' },
-  { kind: 'rack', obj: 'rack' },
-  { kind: 'meeting' },
-  { kind: 'globe', obj: 'globe' },
-  { kind: 'plants', obj: 'plant' },
-]
-
-// what is left over once every data object has its cell: corners that still show a figure (the
-// plants grow with the turns, the sofa holds who waits, the table counts the messages)
-const SPARE: readonly CellKind[] = ['plants', 'lounge', 'meeting']
-
 /**
- * What the cells between the desks and the coffee corner hold: the data objects the boss zone had
- * no room for, then spare data corners. No empty "ready desk": every cell shows something (a new
- * worker's desk takes the first of these cells, the grid has room without a placeholder).
+ * What the cells between the desks and the coffee corner hold. 2.1: empty desks, set out in the
+ * same grid (no numbered corners among the desks: the counts are on the scoreboard, labelled). A full
+ * office (workers wait outside past MAX_DESKS) has no empty desk to offer: its spare cells are plants.
  */
-function fillerKinds(slots: number, _n: number, placed: Placed): CellKind[] {
-  const out: CellKind[] = []
-  for (const f of FILLER_ORDER) {
-    if (out.length >= slots) break
-    if (f.obj && placed[f.obj]) continue
-    out.push(f.kind)
-  }
-  for (let i = 0; out.length < slots; i++) out.push(SPARE[i % SPARE.length] as CellKind)
-
-  return out
+function fillerKinds(slots: number, full = false): CellKind[] {
+  return Array<CellKind>(Math.max(0, slots)).fill(full ? 'plants' : 'free')
 }
 
 // —— the layout ——
@@ -543,7 +567,9 @@ function build(cand: Cand, W: number, H: number, cls: RatioClass, workers: reado
   const g = DESK_GEOM[v]
   const N = packed.length
   const twoFloor = topo === 'Tn' && SW < WALL_ONE_MIN
-  const wallBase = twoFloor ? WALL2 : WALL1
+  const mode = gaugeModeOf(topo, SW, W)
+  const rack = rackH(mode, s)
+  const wallBase = (twoFloor ? WALL2 : WALL1) + rack
   const bossBase = topo === 'S' ? 0 : BOSS_T.h
   let colW = topo === 'S' ? COL_S.w : 0
   let aw = (topo === 'S' ? SW - colW : SW) - CORRIDOR - PAD_SIDE
@@ -566,49 +592,60 @@ function build(cand: Cand, W: number, H: number, cls: RatioClass, workers: reado
   let slack = Math.max(0, floorH0 - PAD_TOP - PAD_BOTTOM - r * g.h)
   slack -= Math.min(slack, r * (STRETCH_H - 1) * g.h)
   if (slack > 0) {
+    // (the wall's row grows; its gauge band keeps its size)
+    const rowBase = wallBase - rack
     if (topo === 'S') {
       const keep = Math.max(0, SH - wallBase - tick - COL_S.h)
-      wallH += Math.max(0, Math.min(slack, 0.5 * wallBase, keep))
+      wallH += Math.max(0, Math.min(slack, 0.5 * rowBase, keep))
     } else {
-      const wa = Math.min(0.45 * slack, 0.5 * wallBase)
+      const wa = Math.min(0.45 * slack, 0.5 * rowBase)
       const ba = Math.min(0.55 * slack, 0.4 * bossBase)
       wallH += wa
       bossH += ba
     }
   }
 
-  // zones
+  // zones: the wall on top, the boss's room, the floor, the ticker across the pane's foot (2.1)
   const wall: Box = { x: 0, y: 0, w: SW, h: wallH }
-  const ticker: Box = { x: 0, y: wallH, w: SW, h: tick }
-  const top = wallH + tick
+  const ticker: Box = { x: 0, y: SH - tick, w: SW, h: tick }
+  const top = wallH
+  const bottomY = SH - tick
   let boss: Box, floor: Box, glass: Box, corridor: Box, grid: Box
   if (topo === 'S') {
-    boss = { x: 0, y: top, w: colW, h: SH - top }
-    glass = { x: colW - GLASS, y: top, w: GLASS, h: SH - top }
-    floor = { x: colW, y: top, w: SW - colW, h: SH - top }
+    boss = { x: 0, y: top, w: colW, h: bottomY - top }
+    glass = { x: colW - GLASS, y: top, w: GLASS, h: bottomY - top }
+    floor = { x: colW, y: top, w: SW - colW, h: bottomY - top }
     corridor = { x: SW - CORRIDOR, y: top, w: CORRIDOR, h: floor.h }
     grid = { x: colW + PAD_SIDE, y: top + PAD_TOP, w: aw, h: floor.h - PAD_TOP - PAD_BOTTOM }
   } else {
     boss = { x: 0, y: top, w: SW, h: bossH }
     glass = { x: 0, y: top + bossH - GLASS, w: SW, h: GLASS }
-    floor = { x: 0, y: top + bossH, w: SW, h: SH - top - bossH }
+    floor = { x: 0, y: top + bossH, w: SW, h: bottomY - top - bossH }
     corridor = { x: 0, y: floor.y, w: CORRIDOR, h: floor.h }
     grid = { x: CORRIDOR, y: floor.y + PAD_TOP, w: aw, h: floor.h - PAD_TOP - PAD_BOTTOM }
   }
 
-  // objects
+  // objects: the wall's row, the gauge band under it (unless the cabinet stands in the boss's room)
   const objects: Placed = {}
-  if (twoFloor) wallTwo(wall, objects)
-  else wallRow(wall, wall.y + 6, wall.h - 12, objects, true)
-  const desk = topo === 'S' ? bossColumn(boss, objects) : bossStrip(boss, !twoFloor, objects)
+  const row: Box = { ...wall, h: wallH - rack }
+  if (twoFloor) wallTwo(row, objects)
+  else wallRow(row, row.y + 6, row.h - 12, objects, true)
+  if (mode !== 'cabinet') objects.gauges = { x: wall.x + 6, y: wall.y + wallH - rack, w: wall.w - 12, h: rack - BAND_GAP }
+  const desk = topo === 'S' ? bossColumn(boss, mode === 'cabinet', objects) : bossStrip(boss, !twoFloor, mode === 'cabinet', s, objects)
 
   // the grid, in serpentine order
   const cw = grid.w / c
-  const ch = grid.h / r
+  // 2.1: a floor taller than its rows need: the cells keep near their desks' size (as wide as the columns
+  // let them be drawn, a little air above) and the rows stand right under the boss's room, not each one
+  // under a tall gap; the spare floor gathers at the foot, and the door stands just under the last row
+  const chCap = Math.max(g.h * 1.04, g.h * deskScaleFor(cw, Number.POSITIVE_INFINITY, v) * 1.16)
+  const ch = Math.min(grid.h / r, chCap)
+  if (ch < grid.h / r - 0.01) grid = { ...grid, h: ch * r }
+  const doorBottom = Math.min(bottomY, grid.y + grid.h + PAD_BOTTOM + 8)
   // a roomy grid (few people, a large pane): the desks and their people are drawn larger
   const dk = deskScaleFor(cw, ch, v)
   const total = c * r
-  const kinds: CellKind[] = [...Array<CellKind>(Math.min(N, total)).fill('desk'), ...fillerKinds(Math.max(0, total - N - 1), N, objects), 'coffee']
+  const kinds: CellKind[] = [...Array<CellKind>(Math.min(N, total)).fill('desk'), ...fillerKinds(total - N - 1, hidden > 0), 'coffee']
   const cells: Cell[] = []
   for (let row = 0; row < r; row++) {
     for (let k = 0; k < c; k++) {
@@ -680,6 +717,7 @@ function build(cand: Cand, W: number, H: number, cls: RatioClass, workers: reado
   const L: OfficeLayout = {
     W, H, s, SW: r2(SW), SH: r2(SH),
     cls, topo, variant: v, cols: c, rows: r,
+    gaugeMode: mode,
     deskScale: dk,
     charSize: r2(g.charSize * dk),
     // the boss stays the largest figure in the office
@@ -690,8 +728,8 @@ function build(cand: Cand, W: number, H: number, cls: RatioClass, workers: reado
     seats,
     leavers,
     hidden,
-    door: rp([corrX, SH - 6]),
-    doorBox: rb(corridor),
+    door: rp([corrX, doorBottom - 6]),
+    doorBox: rb({ ...corridor, h: Math.max(8, doorBottom - corridor.y) }),
     coffee,
     boss: { desk: rb(desk), throne: rp(throne), board: rp(board), shredder: rp(shredderPt), window: rp(windowPt), front: rp(front) },
     passes: passes.map(r2),

@@ -7,6 +7,7 @@
 // döngüler 'infinite' ile biter (phaseLock duvar saatine kilitler).
 import type { Duty, FeedKind, Progress, ScreenKind, SiteKind, ThinkKind } from '../types'
 import { charIcon, type CharKind } from './characters'
+import { L, dil, num, pct, t as cevir, tx } from './dil'
 import { BOSS_DESK_TOP, DESK_GEOM, deskModuleBox, fontOu, type Box, type CellKind, type DeskVariant, type Pt } from './layout'
 import { SITE_LABEL, THINK_LABEL, esc, hash, istanbul } from './logic'
 import { sprite, type SpriteName } from './sprites'
@@ -14,7 +15,19 @@ import { sprite, type SpriteName } from './sprites'
 export type DrawCtx = { s: number; now: number; last?: number; motion: boolean; lite: boolean; settled: boolean; theme: 'dark' | 'light' }
 export type Pal = Record<'wall' | 'wallHi' | 'floor' | 'floorLine' | 'carpet' | 'glass' | 'wood' | 'woodDark' | 'metal' | 'ink' | 'paper' | 'text' | 'muted' | 'clay' | 'gold' | 'green' | 'amber' | 'red' | 'blue', string>
 /** Bir limit: kullanılan %, epoch ms sıfırlanma ve (bu hızla) dolma anı, %/sa hız. */
-export type Lim = { pct: number; resetsAt?: number; fullAt?: number; rate?: number }
+export type Lim = {
+  pct: number
+  resetsAt?: number
+  fullAt?: number
+  rate?: number
+  kind?: string
+  /** "5 saat", "Haftalık", "Haftalık · Fable" */
+  label?: string
+  /** hücre içi kısa: "5S", "H", "F" */
+  key?: string
+  /** hücre etiketi: "5S", "HAFTA", "FABLE" */
+  cell?: string
+}
 export type TickerItem = { t: number; kind: FeedKind; who: string; color: string; text: string; to?: string; toColor?: string; face?: CharKind; toFace?: CharKind }
 export type ScreenView = { kind: ScreenKind | 'idle' | 'off' | 'boot'; label?: string; site?: SiteKind; think?: ThinkKind; progress?: Progress; steps?: number; since: number }
 
@@ -90,6 +103,8 @@ export function textOverlap(b: Box): number {
 }
 /** Defterdeki kayıt sayısı (bir çizimin kendi kayıtlarını atlamak için). */
 export const textCount = (): number => TEXTS.length
+/** 2.1 (testler): son çizimin deftere yazdığı yazı kutuları (ou), kopya. */
+export const textBoxes = (): Box[] => TEXTS.map(b => ({ ...b }))
 /** Bu boy (ou) ekranda okunur mu. */
 export const readable = (fs: number): boolean => fs * REG_K >= FLOOR
 /** Çizgi kalınlığı (ou): ekranda en az `px` piksel. */
@@ -111,6 +126,7 @@ const NARROW = new Set([...'iljtfrı.,:;\'|!()[]·İI '])
 const WIDE = new Set([...'mwMW%@'])
 /** Yazı genişliği tahmini (ou): Segoe UI oranları; mono 0,6 em. */
 export function textWidth(text: string, fs: number, bold = false, mono = false): number {
+  text = L(text)
   if (mono) return text.length * fs * 0.6
   let w = 0
   for (const ch of text) {
@@ -136,6 +152,7 @@ export function fitText(options: readonly string[], maxW: number, fs: number, bo
  * 'README.md' → 'REA….md'.
  */
 export function ellipsize(text: string, maxW: number, fs: number, bold = false, mono = false): string {
+  text = L(text)
   if (textWidth(text, fs, bold, mono) <= maxW) return text
   // 'Onay · app.tsx': the part after the dot is the news; the label before it gives way first
   const sep = text.lastIndexOf(' · ')
@@ -228,6 +245,15 @@ function locSuffix(t: number): string {
   return `${hm(t)}'${suf ?? 'de'}`
 }
 const DAYS = ['Pz', 'Pt', 'Sa', 'Ça', 'Pe', 'Cu', 'Ct']
+const DAYS_TR = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt']
+const DAYS_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+/** 2.1: an instant as a gauge says it: the time within a day, else the weekday and the time ('Cum 14:20'). */
+export function whenShort(t: number, now: number): string {
+  if (t - now <= 20 * 3_600_000) return hm(t)
+  const d = new Date(t + 3 * 3_600_000).getUTCDay()
+
+  return `${(dil() === 'en' ? DAYS_EN : DAYS_TR)[d]} ${hm(t)}`
+}
 /** Kullanılan % rengi: < 60 yeşil, < 85 amber, kırmızı. */
 const usedTone = (p: Pal, pct: number): string => (pct >= 90 ? p.red : pct >= 75 ? p.amber : p.green)
 
@@ -248,6 +274,9 @@ export function palette(theme: 'dark' | 'light'): Pal {
 }
 /** LED ve ekran renkleri: iki temada aynı (cihazlar her zaman koyu). */
 const LED = { bg: '#0D0F13', bezel: '#2A2D33', amber: '#FFB547', green: '#5EE07A', red: '#FF6B5B', dim: '#7E8794', text: '#E8EAED' }
+
+// 2.1: the drawing helpers the gauge rack (gauges.ts) shares with the furniture
+export { LED, T as text, R as rect, F as fontPx, W as lineW, live as isLive, once as onceAnim, tip as tipOf, ago as ageOf, hm as clockText, clipBox, fitFont }
 
 export const PROP_CSS = `.pt{font-family:Bahnschrift,'DIN Alternate','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}
 .ph{font-family:'Ink Free','Segoe Print','Comic Sans MS','Chalkboard SE','Marker Felt',cursive}
@@ -281,6 +310,8 @@ export const PROP_CSS = `.pt{font-family:Bahnschrift,'DIN Alternate','Segoe UI V
 @keyframes pring{0%,100%{transform:rotate(0)}10%{transform:rotate(14deg)}20%{transform:rotate(-14deg)}30%{transform:rotate(9deg)}40%{transform:rotate(0)}}
 @keyframes pnote{0%{transform:scale(0) rotate(-25deg)}70%{transform:scale(1.15) rotate(5deg)}100%{transform:scale(1) rotate(0)}}
 @keyframes pflash{0%,100%{opacity:0}15%,45%{opacity:1}60%{opacity:.2}75%{opacity:1}}
+@keyframes pglow{0%,100%{opacity:.07}35%{opacity:.17}60%{opacity:.1}80%{opacity:.15}}
+@keyframes phalo{0%,100%{opacity:.16}50%{opacity:.5}}
 `
 
 // ——— küçük glifler ———————————————————————————————————————————
@@ -402,11 +433,19 @@ export function dutyIcon(duty: Duty, x: number, y: number, k = 1): string {
   }
 }
 
-/** Platform rozeti, size × size, (x, y) sol-üst. agy: mavi zeminde yukarı ok (yerçekimsiz), hiçbir markanın logosu değil. */
-export function platformBadge(_kind: 'agy', x: number, y: number, size: number): string {
-  const k = n2(size / 12)
+/** 2.1: the platforms a desk's card names by a badge: Antigravity, Codex, another Claude Code session. */
+export type PlatformBadge = 'agy' | 'codex' | 'session'
 
-  return `<g transform="translate(${n(x)},${n(y)}) scale(${k})"><rect width="12" height="12" rx="2.4" fill="#1E3A5F"/><path d="M6 2.2L9.4 6H7.2V9.8H4.8V6H2.6Z" fill="#7CC4FF"/></g>`
+/**
+ * Platform rozeti, size × size, (x, y) sol-üst. agy: mavi zeminde yukarı ok (yerçekimsiz); Codex: yeşil zeminde
+ * komut istemi '>_'; başka oturum: kil renginde üst üste iki pencere. Hiçbiri bir markanın logosu değil.
+ */
+export function platformBadge(kind: PlatformBadge, x: number, y: number, size: number): string {
+  const k = n2(size / 12)
+  const g = (inner: string) => `<g transform="translate(${n(x)},${n(y)}) scale(${k})">${inner}</g>`
+  if (kind === 'codex') return g('<rect width="12" height="12" rx="2.4" fill="#0E7C61"/><path d="M2.6 3.6L5.2 6L2.6 8.4" fill="none" stroke="#fff" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M6.4 8.6H9.6" stroke="#9FF2D2" stroke-width="1.4" stroke-linecap="round"/>')
+  if (kind === 'session') return g('<rect width="12" height="12" rx="2.4" fill="#B85A3C"/><rect x="1.8" y="2" width="6.4" height="5" rx=".8" fill="none" stroke="#FFE7DC" stroke-width="1.1"/><rect x="4" y="4.8" width="6.4" height="5" rx=".8" fill="#B85A3C" stroke="#fff" stroke-width="1.1"/>')
+  return g('<rect width="12" height="12" rx="2.4" fill="#1E3A5F"/><path d="M6 2.2L9.4 6H7.2V9.8H4.8V6H2.6Z" fill="#7CC4FF"/>')
 }
 
 // ——— duvar ——————————————————————————————————————————————————
@@ -435,13 +474,13 @@ export function wallSign(b: Box, d: { model: string; effort?: string; active: bo
   if (on && live(c, d.since, 2)) lit = `<g style="${once(c, 'pflick', 1.4, d.since)}">${lit}</g>`
   out += lit
   if (sub) {
-    const word = on ? 'MESAİDE' : 'MOLA'
+    const word = cevir(on ? 'MESAİDE' : 'MOLA')
     const rest = fitText([`${d.model}${d.effort ? ` · ${d.effort}` : ''}`, d.model, ''], avail - textWidth(`${word} · `, fsS, true) - fsS, fsS)
     out += `<circle cx="${n(tx + fsS * 0.32)}" cy="${n(yS - fsS * 0.34)}" r="${n(fsS * 0.3)}" fill="${on ? LED.green : '#5A5650'}"/>`
     out += `<text x="${n(tx + fsS * 0.85)}" y="${n(yS)}" class="pt" font-size="${n(fsS)}" font-weight="700" fill="${on ? LED.green : '#8A857D'}">${word}${rest ? `<tspan font-weight="400" fill="#B9B3A8"> · ${esc(rest)}</tspan>` : ''}</text>`
   }
 
-  return `<g>${tip(c, `Piksel Ofis · ${on ? 'mesaide' : 'mola'} · patron ${d.model}${d.effort ? ` · ${d.effort} efor` : ''}`)}${out}</g>`
+  return `<g>${tip(c, cevir('Piksel Ofis · {s} · patron {m}', { s: cevir(on ? 'mesaide' : 'mola'), m: d.model }) + (d.effort ? ` · ${cevir('{e} efor', { e: d.effort })}` : ''))}${out}</g>`
 }
 
 /** 12'lik kadranda bir anın açısı (derece, saat 12'den). */
@@ -543,9 +582,9 @@ export function wallClock(b: Box, d: { five?: Lim; week?: Lim; withCalendar: boo
       out += weekStrip(b.x + pad, b.y + b.h - pad - stripH, b.w - 2 * pad, stripH, d.week, c)
     }
   }
-  const t5 = five?.resetsAt ? ` · 5 saat %${Math.round(five.pct)}, ${hm(five.resetsAt)} sıfırlanır` : ''
+  const t5 = five?.resetsAt ? cevir(' · 5 saat %{p}, {t} sıfırlanır', { p: Math.round(five.pct), t: hm(five.resetsAt) }) : ''
 
-  return `<g>${tip(c, `Duvar saati (İstanbul)${t5}${five?.fullAt ? ` · bu hızla hak ${locSuffix(five.fullAt)} biter` : ''}`)}${out}</g>`
+  return `<g>${tip(c, `${cevir('Duvar saati (İstanbul)')}${t5}${five?.fullAt ? cevir(' · bu hızla hak {t} biter', { t: locSuffix(five.fullAt) }) : ''}`)}${out}</g>`
 }
 
 /** Takvim: haftalık %, 7 gün, sıfırlanma ve dolma günü. */
@@ -626,7 +665,7 @@ export function windowView(b: Box, d: { lights: number; openAt?: number; sun?: b
   out += `<path d="M${n(ix + iw / 2)} ${n(iy)}V${n(iy + ih * 0.52)}" stroke="${p.wood}" stroke-width="${n(ft * 0.7)}"/>${sash}`
   out += R(b.x - ft * 0.5, b.y + b.h - ft * 0.5, b.w + ft, ft * 0.9, p.woodDark)
 
-  return `<g>${tip(c, `Pencere · ${night ? 'gece' : dusk ? 'akşam' : dawn ? 'şafak' : 'gündüz'} · bugün ${Math.round(d.lights)} sohbet (yanan pencereler)`)}${out}</g>`
+  return `<g>${tip(c, cevir('Pencere · {p} · bugün {n} sohbet (yanan pencereler)', { p: cevir(night ? 'gece' : dusk ? 'akşam' : dawn ? 'şafak' : 'gündüz'), n: Math.round(d.lights) }))}${out}</g>`
 }
 
 /** Süre: 1 saatten kısa 5 dk, uzun 15 dk kademeli (her dakika yeniden çizim olmasın). */
@@ -640,7 +679,24 @@ function stepDuration(ms: number): string {
 const tok = (v: number): string => (v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1000 ? `${Math.round(v / 1000)}k` : String(Math.round(v)))
 
 /** LED skor tabelası: tur, araç, ajan, üretilen, süre, bugün/bu sohbet $, $/sa (API karşılığı, tahmini). */
-export function scoreboard(b: Box, d: { turns: number; tools: number; active: number; total: number; outTokens: number; usdToday?: number; usdChat?: number; perHour?: number; chats?: number; sessionMs: number }, c: DrawCtx): string {
+export function scoreboard(
+  b: Box,
+  d: {
+    turns: number
+    tools: number
+    active: number
+    total: number
+    outTokens: number
+    usdToday?: number
+    usdChat?: number
+    perHour?: number
+    chats?: number
+    sessionMs: number
+    /** 2.1: this chat's work by kind (labelled cells; they replaced the numbered bookshelf, archive, rack, globe) */
+    counts?: { read: number; search: number; writes: number; runs: number; web: number; done: number }
+  },
+  c: DrawCtx,
+): string {
   // duvara asılı LED pano: ahşap çerçeve, köşe vidaları, çerçevenin içinde koyu panel
   const fw = Math.max(1.5, Math.min(b.w, b.h) * 0.045)
   const pad = Math.max(2, Math.min(b.w, b.h) * 0.07) + fw
@@ -658,11 +714,23 @@ export function scoreboard(b: Box, d: { turns: number; tools: number; active: nu
     // yan yana sığan en uzun etiket; yan yana hiç sığmıyorsa kendi satırında sığan
     money.push(day + widthOf(full) <= innerW ? full : day + widthOf(short) <= innerW ? short : widthOf(full) <= innerW ? full : short)
   }
+  // the work by kind first (they say what the office did), then the session's totals
+  const k = d.counts
   const counters: Array<[string, string]> = [
-    ['AJAN', `${d.active}/${d.total}`],
+    ['AJAN AKTİF', `${d.active}/${d.total}`],
     ['TUR', String(d.turns)],
-    ['ARAÇ', String(d.tools)],
+    ...(k
+      ? ([
+          ['OKUMA', String(k.read)],
+          ['YAZIM', String(k.writes)],
+          ['KOMUT', String(k.runs)],
+          ['WEB', String(k.web)],
+          ['ARAMA', String(k.search)],
+          ['BİTEN İŞ', String(k.done)],
+        ] as Array<[string, string]>)
+      : []),
     ['SÜRE', stepDuration(d.sessionMs)],
+    ['ARAÇ', String(d.tools)],
     ['ÜRETİLEN', tok(d.outTokens)],
   ]
   if (d.perHour !== undefined) counters.push(['$/SA', `$${d.perHour.toFixed(1)}`])
@@ -695,11 +763,11 @@ export function scoreboard(b: Box, d: { turns: number; tools: number; active: nu
     placed.push(row)
   }
   // AJAN goes last of all counters: it takes a narrower counter's place (with 'SOHBET' for 'BU SOHBET' if need be)
-  const ajan = rest.find(r => r[0] === 'AJAN')
+  const ajan = rest.find(r => r[0] === 'AJAN AKTİF')
   if (ajan) {
     const sum = (row: Array<[string, string]>) => row.reduce((a, x) => a + widthOf(x), 0)
     // all at work: '10' says it as well as '10/10' where only the shorter fits
-    const forms: Array<[string, string]> = d.active === d.total ? [ajan, ['AJAN', String(d.active)]] : [ajan]
+    const forms: Array<[string, string]> = d.active === d.total ? [ajan, ['AJAN', String(d.active)]] : [ajan, ['AJAN', ajan[1]]]
     swap: for (const form of forms) for (const row of [...placed].reverse()) {
       for (let j = row.length - 1; j >= 0; j--) {
         const cell = row[j] as [string, string]
@@ -733,15 +801,26 @@ export function scoreboard(b: Box, d: { turns: number; tools: number; active: nu
       const sepX = cx
       cx += cw
       const y = top + r * rowH
-      out += T(x, y + fsL * 0.9, l, fsL, LED.dim, { a: 'middle', w: 700, ls: fsL * 0.05 })
+      // 2.1: the number on top, its label under it (as on every gauge of the office)
       const money = v.startsWith('$')
-      out += T(x, y + fsL * 1.1 + fsV * 0.92, v, fsV, money ? LED.green : LED.amber, { a: 'middle', w: 700, m: true })
+      out += T(x, y + fsV * 0.92, v, fsV, money ? LED.green : LED.amber, { a: 'middle', w: 700, m: true })
+      out += T(x, y + fsV * 1.12 + fsL * 0.9, l, fsL, '#A7AFBA', { a: 'middle', w: 700, ls: fsL * 0.05 })
       if (j) out += `<path d="M${n(sepX)} ${n(y + rowH * 0.15)}v${n(rowH * 0.7)}" stroke="#262A31" stroke-width="${W(c, 1, 0.6)}"/>`
     })
   })
   if (foot) out += T(b.x + b.w / 2, b.y + b.h - pad, fitText(['API KARŞILIĞI · TAHMİNİ', 'TAHMİNİ'], innerW - 24 * footFs * 0.06, footFs), footFs, '#5C6470', { a: 'middle', ls: footFs * 0.06 })
 
-  return `<g>${tip(c, `Tur ${d.turns} · araç ${d.tools} · ajan ${d.active}/${d.total} · üretilen ${tok(d.outTokens)} · süre ${stepDuration(d.sessionMs)}${d.usdToday !== undefined ? ` · bugün $${d.usdToday.toFixed(2)}` : ''}${d.usdChat !== undefined ? ` · bu sohbet $${d.usdChat.toFixed(2)}` : ''} (API karşılığı, tahmini; fatura değil)`)}${out}</g>`
+  const parts = [
+    `${tx('Tur', 'Turns')} ${d.turns}`,
+    `${tx('araç', 'tools')} ${d.tools}`,
+    `${tx('ajan', 'agents')} ${d.active}/${d.total}`,
+    `${tx('üretilen', 'output')} ${tok(d.outTokens)}`,
+    `${tx('süre', 'time')} ${stepDuration(d.sessionMs)}`,
+    ...(d.usdToday !== undefined ? [`${tx('bugün', 'today')} $${d.usdToday.toFixed(2)}`] : []),
+    ...(d.usdChat !== undefined ? [`${tx('bu sohbet', 'this chat')} $${d.usdChat.toFixed(2)}`] : []),
+  ]
+
+  return `<g>${tip(c, `${parts.join(' · ')} ${tx('(API karşılığı, tahmini; fatura değil)', '(API equivalent, estimate; not a bill)')}`)}${out}</g>`
 }
 
 const FEED_SPRITE: Partial<Record<FeedKind, SpriteName>> = {
@@ -761,8 +840,9 @@ export function ticker(b: Box, items: readonly TickerItem[], c: DrawCtx): string
   let x = b.x + fs * 0.5
   const tag = b.w / fs > 42
   if (tag) {
-    const tw = textWidth('CANLI', fs * 0.8, true) + fs * 0.8
-    out += `<rect x="${n(x)}" y="${n(b.y + b.h / 2 - fs * 0.62)}" width="${n(tw)}" height="${n(fs * 1.24)}" rx="${n(fs * 0.3)}" fill="#B42318"/>${T(x + tw / 2, b.y + b.h / 2 + fs * 0.29, 'CANLI', fs * 0.8, '#FFF', { a: 'middle', w: 800, ls: fs * 0.05 })}`
+    const liveWord = cevir('CANLI')
+    const tw = textWidth(liveWord, fs * 0.8, true) + fs * 0.8
+    out += `<rect x="${n(x)}" y="${n(b.y + b.h / 2 - fs * 0.62)}" width="${n(tw)}" height="${n(fs * 1.24)}" rx="${n(fs * 0.3)}" fill="#B42318"/>${T(x + tw / 2, b.y + b.h / 2 + fs * 0.29, liveWord, fs * 0.8, '#FFF', { a: 'middle', w: 800, ls: fs * 0.05 })}`
     x += tw + gap * 0.7
   }
   const list = [...items].sort((a, b2) => b2.t - a.t).slice(0, c.lite ? 4 : 8)
@@ -851,8 +931,32 @@ export function ticker(b: Box, items: readonly TickerItem[], c: DrawCtx): string
 
 // ——— patron bölgesi ————————————————————————————————————————————
 
+/**
+ * The whiteboard's title as it fits: the whole word at its size, then smaller (down to the floor), then
+ * without the think icon beside it, then its short form ('ÇALIŞIYOR' → 'İŞTE'), and only then cut with '…'
+ * (never a bare slice that reads as another word: 'ÇALI', 'DÜŞÜ').
+ */
+export function boardHead(title: string, short: string | undefined, wBare: number, wIcon: number, fs: number, floor: number): { text: string; fs: number; icon: boolean } {
+  const up = (s: string) => s.toLocaleUpperCase(dil() === 'en' ? 'en-US' : 'tr-TR')
+  const ls = (f: number, s: string) => f * 0.03 * s.length
+  const fits = (s: string, w: number): number | undefined => {
+    for (let f = fs; f >= floor - 1e-6; f -= Math.max(0.05, fs * 0.04)) if (textWidth(s, f, true) + ls(f, s) <= w) return f
+    return textWidth(s, floor, true) + ls(floor, s) <= w ? floor : undefined
+  }
+  for (const s of [up(title), short ? up(short) : '']) {
+    if (!s) continue
+    const a = fits(s, wIcon)
+    if (a !== undefined) return { text: s, fs: a, icon: true }
+    const bare = fits(s, wBare)
+    if (bare !== undefined) return { text: s, fs: bare, icon: false }
+  }
+  const last = up(short || title)
+
+  return { text: ellipsize(last, wBare - ls(floor, last), floor, true), fs: floor, icon: false }
+}
+
 /** Beyaz tahta: başlık (PLAN, HATA AYIKLAMA…), istek not kartı, kayan düşünce, adım çentikleri, plan ilerlemesi. */
-export function whiteboard(b: Box, d: { title: string; prompt: string; thought: string; think: ThinkKind; steps: number; active: boolean; plan?: Progress; noteAt?: number; retries?: number }, c: DrawCtx): string {
+export function whiteboard(b: Box, d: { title: string; short?: string; prompt: string; thought: string; think: ThinkKind; steps: number; active: boolean; plan?: Progress; noteAt?: number; retries?: number }, c: DrawCtx): string {
   const p = palette(c.theme)
   const fr = Math.max(1.5, Math.min(b.w, b.h) * 0.035)
   const ix = b.x + fr
@@ -870,9 +974,9 @@ export function whiteboard(b: Box, d: { title: string; prompt: string; thought: 
   out += R(b.x + b.w * 0.08, b.y + b.h - trayH * 1.4, b.w * 0.84, trayH * 1.1, p.metal) + R(b.x + b.w * 0.2, b.y + b.h - trayH * 1.8, b.w * 0.1, trayH * 0.5, '#1D4ED8') + R(b.x + b.w * 0.33, b.y + b.h - trayH * 1.8, b.w * 0.1, trayH * 0.5, '#DC2626') + R(b.x + b.w * 0.46, b.y + b.h - trayH * 1.8, b.w * 0.08, trayH * 0.5, '#111')
   let y = iy + pad + fsT * 0.85
   const iconK = (fsT * 1.15) / 14
-  const titleW = (iw - 2 * pad - 14 * iconK - pad) * 0.92
-  out += T(ix + pad, y, fitText([d.title.toLocaleUpperCase('tr-TR'), d.title.toLocaleUpperCase('tr-TR').split(' ')[0] ?? ''], titleW, fsT, true) || d.title.slice(0, 4), fsT, ink, { w: 700, h: true, ls: fsT * 0.03 })
-  out += thinkIcon(d.think, ix + iw - pad - 14 * iconK, y - fsT * 0.95, '#1E3A8A', iconK)
+  const head = boardHead(d.title, d.short, iw - 2 * pad, (iw - 2 * pad - 14 * iconK - pad) * 0.92, fsT, Math.min(fsT, F(c, MIN_PX, 0)))
+  out += T(ix + pad, y, head.text, head.fs, ink, { w: 700, h: true, ls: head.fs * 0.03 })
+  if (head.icon) out += thinkIcon(d.think, ix + iw - pad - 14 * iconK, y - fsT * 0.95, '#1E3A8A', iconK)
   y += fsT * 0.45
   const footH = fsB * 1.5
   const bodyH = iy + ih - pad - footH - y
@@ -892,7 +996,7 @@ export function whiteboard(b: Box, d: { title: string; prompt: string; thought: 
     return { lines: k >= 1 ? wrap(text, w, fsB, k) : [], fs: fsB }
   }
   // tek satıra bile yer yoksa (çok küçük tahta) not kartı ve düşünce çizilmez: başlık ve adımlar kalır
-  const noteFit = fit(d.prompt || 'Yeni iş bekleniyor', noteW - pad * 1.2, (wide ? bodyH : bodyH * 0.55) - pad * 0.4, 4)
+  const noteFit = fit(d.prompt || cevir('Yeni iş bekleniyor'), noteW - pad * 1.2, (wide ? bodyH : bodyH * 0.55) - pad * 0.4, 4)
   const pl = noteFit.lines
   const fsN = noteFit.fs
   const lineH = fsN * 1.2
@@ -918,29 +1022,25 @@ export function whiteboard(b: Box, d: { title: string; prompt: string; thought: 
       out += R(tx + textWidth(last, fsH) + fsH * 0.15, ty + (tl.length - 1) * lh + fsH * 0.1, Math.max(0.8, fsH * 0.1), fsH, '#1E3A8A', ' style="animation:pblink .9s infinite"')
     }
   }
-  // adımlar ve plan
+  // 2.1: the foot says the plan in words ('plan 3/7': steps done of all) beside its bar; no unlabelled notches
   const fy = iy + ih - pad - footH * 0.25
   const plan = d.plan && d.plan.total > 0 ? d.plan : undefined
-  const planW = plan ? Math.min(iw * 0.45, textWidth(`${plan.done}/${plan.total}`, fsB, true) + iw * 0.2) : 0
-  const notchW = iw - 2 * pad - (plan ? planW + pad : 0)
-  const count = 12
-  const step = notchW / count
-  const lit = Math.min(count, d.active ? d.steps : 0)
-  let on = ''
-  let off = ''
-  for (let i = 0; i < count; i++) (i < lit ? (on += `M${n(ix + pad + i * step)} ${n(fy - footH * 0.5)}h${n(step * 0.72)}v${n(footH * 0.45)}h${n(-step * 0.72)}z`) : (off += `M${n(ix + pad + i * step)} ${n(fy - footH * 0.5)}h${n(step * 0.72)}v${n(footH * 0.45)}h${n(-step * 0.72)}z`))
-  if (on) out += `<path d="${on}" fill="#D97757"/>`
-  if (off) out += `<path d="${off}" fill="#CBD5E1"/>`
+  const en = dil() === 'en'
   if (d.retries && d.retries > 0 && !c.lite) {
-    const rw = Math.min(iw * 0.24, Math.max(6, fsB * 2.2))
-    out += R(ix + iw - pad - rw, iy + pad, rw, fsB * 0.9, '#FEF3C7', ` stroke="${p.amber}" stroke-width="${W(c, 0.7, 0.5)}" rx="1"`)
-    out += T(ix + iw - pad - rw / 2, iy + pad + fsB * 0.72, `↻${Math.min(99, d.retries)}`, fsB * 0.72, '#B45309', { a: 'middle', w: 800 })
+    const word = en ? `try ${Math.min(99, d.retries + 1)}` : `${Math.min(99, d.retries + 1)}. deneme`
+    const fsR = fsB * 0.8
+    const rw = textWidth(word, fsR, true) + fsR * 0.8
+    if (rw < iw * 0.45) {
+      out += R(ix + iw - pad - rw, iy + pad, rw, fsR * 1.25, '#FEF3C7', ` stroke="${p.amber}" stroke-width="${W(c, 0.7, 0.5)}" rx="1"`)
+      out += T(ix + iw - pad - rw / 2, iy + pad + fsR * 0.95, word, fsR, '#B45309', { a: 'middle', w: 800 })
+    }
   }
   if (plan) {
-    const px0 = ix + iw - pad - planW
-    const bw = planW - textWidth(`${plan.done}/${plan.total}`, fsB, true) - pad * 0.5
-    out += R(px0, fy - footH * 0.5, bw, footH * 0.45, '#CBD5E1') + R(px0, fy - footH * 0.5, (bw * clamp(plan.done, 0, plan.total)) / plan.total, footH * 0.45, '#16A34A')
-    out += T(ix + iw - pad, fy, `${plan.done}/${plan.total}`, fsB, '#166534', { a: 'end', w: 800 })
+    const words = fitText(en ? [`plan ${plan.done}/${plan.total} steps`, `plan ${plan.done}/${plan.total}`] : [`plan ${plan.done}/${plan.total} adım`, `plan ${plan.done}/${plan.total}`], iw * 0.6, fsB, true)
+    const tw = words ? textWidth(words, fsB, true) : 0
+    const bw = iw - 2 * pad - tw - pad
+    if (bw > pad) out += R(ix + pad, fy - footH * 0.5, bw, footH * 0.45, '#CBD5E1') + R(ix + pad, fy - footH * 0.5, (bw * clamp(plan.done, 0, plan.total)) / plan.total, footH * 0.45, '#16A34A')
+    if (words) out += T(ix + iw - pad, fy, words, fsB, '#166534', { a: 'end', w: 800, h: true })
   }
 
   return `<g>${tip(c, `${d.title}: ${d.prompt}${plan ? ` · plan ${plan.done}/${plan.total}` : ''}`)}${out}</g>`
@@ -1123,12 +1223,11 @@ export function shredder(b: Box, d: { compacting: boolean; autoOn: boolean; auto
     const y = b.y + b.h - fs * 0.32
     return w <= b.w + 2 && !textHit({ x: b.x + b.w / 2 - w / 2, y: y - fs * 0.92, w, h: fs * 1.22 }, 0)
   }
-  let label = ''
-  let fs = fs0
-  for (const t of d.autoOn ? [`oto %${d.autoAt}`, `%${d.autoAt}`] : ['kapalı', 'kpl', '—']) {
-    for (let f = fs0; f >= fsMin - 1e-6 && !label; f -= Math.max(0.05, fs0 * 0.05)) if (clear(t, f)) (label = t), (fs = f)
-    if (label) break
-  }
+  // 2.1: no number on the shredder (the threshold is the dashed line on the water cooler, its % in Settings)
+  const label = ''
+  const fs = fs0
+  void clear
+  void fsMin
   const ys = b.y + b.h - fs * 0.32
   const textH = label ? fs * 1.2 : 0
   const h = b.h - textH
@@ -1149,16 +1248,17 @@ export function shredder(b: Box, d: { compacting: boolean; autoOn: boolean; auto
   }
   if (label) out += plate(b.x + b.w / 2, ys, label, fs, c)
 
-  return `<g>${tip(c, `Öğütücü (oto-sıkıştırma) · ${d.autoOn ? `açık, %${d.autoAt}` : 'kapalı'}${d.compacting ? ' · şimdi sıkıştırıyor' : ''}`)}${out}</g>`
+  return `<g>${tip(c, cevir('Öğütücü (oto-sıkıştırma) · {s}', { s: d.autoOn ? cevir('açık, %{a}', { a: d.autoAt }) : cevir('kapalı') }) + (d.compacting ? cevir(' · şimdi sıkıştırıyor') : ''))}${out}</g>`
 }
 
 const BOOK = ['#D97757', '#D4A27F', '#6A9BCC', '#E9B949', '#8FAE6B', '#A99BD0', '#E3A04F', '#C9638A', '#5B8FC7']
 
-/** Kitaplık: okunan her dosya bir kitap. */
-export function bookshelf(b: Box, d: { read: number }, c: DrawCtx): string {
+/** Kitaplık: okunan her dosya bir kitap. 2.1 `decor`: sayısız mobilya (raflar yarı dolu, levha yok). */
+export function bookshelf(b: Box, d: { read: number; decor?: boolean }, c: DrawCtx): string {
   const p = palette(c.theme)
   const fs = F(c, 9, b.w * 0.2)
-  const label = fitText([`${d.read} dosya`, `${d.read}`], b.w + 2, fs, true)
+  if (d.decor) d = { read: Math.max(6, Math.floor((b.h / 22) * (b.w / 4) * 0.7)), decor: true }
+  const label = d.decor ? '' : fitText([`${d.read} dosya`, `${d.read}`], b.w + 2, fs, true)
   const top = b.y + (label ? fs * 1.25 : 0)
   const h = b.y + b.h - top
   const t = Math.max(1.2, b.w * 0.06)
@@ -1185,7 +1285,7 @@ export function bookshelf(b: Box, d: { read: number }, c: DrawCtx): string {
   books.forEach((dd, i) => (out += dd ? `<path d="${dd}" fill="${BOOK[i]}"/>` : ''))
   if (label) out += plate(b.x + b.w / 2, b.y + fs * 0.95, label, fs, c)
 
-  return `<g>${tip(c, `Kitaplık · bu oturumda ${d.read} dosya okundu`)}${out}</g>`
+  return `<g>${d.decor ? '' : tip(c, `Kitaplık · bu oturumda ${d.read} dosya okundu`)}${out}</g>`
 }
 
 /** Arşiv dolabı: yazılan dosyalar dolu çekmeceler (5 yazım bir çekmece); yazma anında çekmece açılır. */
@@ -1275,10 +1375,10 @@ export function globe(b: Box, d: { web: number; active: boolean }, c: DrawCtx): 
   return `<g>${tip(c, `Küre · ${d.web} web adımı${d.active ? ' · şimdi web\'de' : ''}`)}${out}</g>`
 }
 
-/** Bitki: iki turda bir yaprak, en çok 7. */
-export function plant(b: Box, d: { turns: number }, c: DrawCtx): string {
+/** Bitki: iki turda bir yaprak, en çok 7. 2.1 `decor`: sayısız saksı bitkisi (yapraklar rüzgârsız hafifçe salınır). */
+export function plant(b: Box, d: { turns: number; decor?: boolean }, c: DrawCtx): string {
   const p = palette(c.theme)
-  const leaves = clamp(Math.ceil(Math.max(0, d.turns) / 2), 1, 7)
+  const leaves = d.decor ? 6 : clamp(Math.ceil(Math.max(0, d.turns) / 2), 1, 7)
   const potH = Math.min(b.h * 0.3, b.w * 0.9)
   const potW = Math.min(b.w * 0.9, potH * 1.1)
   const px = b.x + (b.w - potW) / 2
@@ -1293,10 +1393,10 @@ export function plant(b: Box, d: { turns: number }, c: DrawCtx): string {
     out += `<ellipse cx="${n(b.x + b.w / 2)}" cy="${n(py - len / 2)}" rx="${n(Math.max(1.2, b.w * 0.13))}" ry="${n(len / 2)}" fill="${greens[i % 3]}" transform="rotate(${n(a)} ${n(b.x + b.w / 2)} ${n(py)})"/>`
   }
   out += `<path d="M${n(px)} ${n(py)}h${n(potW)}l${n(-potW * 0.12)} ${n(potH)}h${n(-potW * 0.76)}z" fill="#A0603C"/>` + R(px - potW * 0.04, py, potW * 1.08, potH * 0.18, '#B97448')
-  const t = fitText([`${d.turns}`], potW, fs, true)
+  const t = d.decor ? '' : fitText([`${d.turns}`], potW, fs, true)
   if (t) out += T(b.x + b.w / 2, py + potH * 0.72, t, fs, '#FFF1E6', { a: 'middle', w: 800 })
 
-  return `<g>${tip(c, `Bitki · ${d.turns} tur (iki turda bir yaprak)`)}${out}${c.theme === 'light' ? '' : `<path d="M${n(px)} ${n(b.y + b.h)}h${n(potW)}" stroke="${p.ink}" stroke-width=".5" opacity=".3"/>`}</g>`
+  return `<g>${d.decor ? '' : tip(c, `Bitki · ${d.turns} tur (iki turda bir yaprak)`)}${out}${c.theme === 'light' ? '' : `<path d="M${n(px)} ${n(b.y + b.h)}h${n(potW)}" stroke="${p.ink}" stroke-width=".5" opacity=".3"/>`}</g>`
 }
 
 /** Yazıcı: çıkış tepsisinde rapor sayısı kadar kâğıt; rapor olayında kâğıt basar. */
@@ -1377,29 +1477,33 @@ export function door(b: Box, d: { inside: number; total: number; hidden: number;
     out += envelope(dx + dw * 0.32, by, ew) + `<circle cx="${n(bx)}" cy="${n(by)}" r="${n(br)}" fill="${p.red}" stroke="#1A1715" stroke-width="${W(c, 0.8, br * 0.1)}"/>${T(bx, by + bf * 0.36, num, bf, '#fff', { a: 'middle', w: 800 })}`
   }
   // kapının üstünde ışıklı tabela (çıkış levhası gibi): İÇERİDE / 7/9; dar koridorda kişi simgesi + sayı
+  // 2.1: the number first, its word under it (as everywhere in the office); a narrow corridor's sign
+  // has a person mark under the number instead of the word
   const sw = b.w * 0.94
   const sx = b.x + (b.w - sw) / 2
   const count = `${d.inside}/${d.total}`
+  const inWord = dil() === 'en' ? 'INSIDE' : 'İÇERİDE'
   const fsC = Math.min(F(c, 9, b.w * 0.32), (sw * 0.9) / Math.max(1, textWidth(count, 1, true, true)))
-  const fsL = F(c, 9, b.w * 0.2)
-  const word = textWidth('İÇERİDE', fsL, true) <= sw * 0.92
-  const signH = word ? fsL * 1.25 + fsC * 1.25 + fsC * 0.3 : fsC * 1.35 + fsC * 1.2
+  const fsL = F(c, 7.5, b.w * 0.2)
+  const word = textWidth(inWord, fsL, true) <= sw * 0.92
+  const signH = word ? fsC * 1.25 + fsL * 1.25 + fsC * 0.3 : fsC * 1.35 + fsC * 1.2
   const sy = dy - b.w * 0.07 - signH - Math.max(2, b.w * 0.08)
   out += `<rect x="${n(sx)}" y="${n(sy)}" width="${n(sw)}" height="${n(signH)}" rx="${n(Math.min(3, sw * 0.08))}" fill="#10241B" stroke="#2F6B4F" stroke-width="${W(c, 1, 0.8)}"/>`
   if (!c.lite) out += `<rect x="${n(sx - sw * 0.06)}" y="${n(sy + signH)}" width="${n(sw * 1.12)}" height="${n(b.w * 0.3)}" fill="#7CF0A6" opacity=".07"/>`
   if (word) {
-    out += T(b.x + b.w / 2, sy + fsL * 1.02, 'İÇERİDE', fsL, '#B6F5CF', { a: 'middle', w: 800 })
-    out += T(b.x + b.w / 2, sy + fsL * 1.25 + fsC * 0.98, count, fsC, '#7CF0A6', { a: 'middle', w: 800, m: true })
+    out += T(b.x + b.w / 2, sy + fsC * 1.02, count, fsC, '#7CF0A6', { a: 'middle', w: 800, m: true })
+    out += T(b.x + b.w / 2, sy + fsC * 1.25 + fsL * 0.98, inWord, fsL, '#B6F5CF', { a: 'middle', w: 800 })
   } else {
-    // kişi simgesi: baş ve gövde
+    // kişi simgesi: baş ve gövde (sayının altında)
     const pr = fsC * 0.32
     const pcx = b.x + b.w / 2
-    out += `<circle cx="${n(pcx)}" cy="${n(sy + fsC * 0.45)}" r="${n(pr)}" fill="#B6F5CF"/><path d="M${n(pcx - pr * 1.5)} ${n(sy + fsC * 1.3)}q0 ${n(-pr * 2)} ${n(pr * 1.5)} ${n(-pr * 2)}t${n(pr * 1.5)} ${n(pr * 2)}z" fill="#B6F5CF"/>`
-    out += T(pcx, sy + fsC * 1.35 + fsC * 0.95, count, fsC, '#7CF0A6', { a: 'middle', w: 800, m: true })
+    out += T(pcx, sy + fsC * 1.0, count, fsC, '#7CF0A6', { a: 'middle', w: 800, m: true })
+    const py0 = sy + fsC * 1.25
+    out += `<circle cx="${n(pcx)}" cy="${n(py0 + pr)}" r="${n(pr)}" fill="#B6F5CF"/><path d="M${n(pcx - pr * 1.5)} ${n(py0 + pr * 3.6)}q0 ${n(-pr * 2)} ${n(pr * 1.5)} ${n(-pr * 2)}t${n(pr * 1.5)} ${n(pr * 2)}z" fill="#B6F5CF"/>`
   }
   // fazla ajan: koridor duvarında dikey altın levha (aşağıdan yukarı okunur); zorunlu yazı küçülür ama kesilmez
   if (d.hidden > 0) {
-    const text = `+${d.hidden} çalışan daha`
+    const text = dil() === 'en' ? `+${d.hidden} more workers` : `+${d.hidden} çalışan daha`
     const fs = Math.min(F(c, 9, b.w * 0.36), b.w * 0.42)
     const room = Math.max(4, sy - b.y - b.w * 0.3)
     const f2 = Math.min(fs, room / (textWidth(text, 1, true) + 1))
@@ -1409,7 +1513,7 @@ export function door(b: Box, d: { inside: number; total: number; hidden: number;
     out += `<rect x="${n(cx - f2 * 0.72)}" y="${n(y0 - l2)}" width="${n(f2 * 1.44)}" height="${n(l2)}" rx="${n(f2 * 0.3)}" fill="${p.gold}"/><text transform="translate(${n(cx + f2 * 0.35)},${n(y0 - f2 * 0.5)}) rotate(-90)" class="pt" font-size="${n(f2)}" font-weight="800" fill="#1F1E1D">${esc(text)}</text>`
   }
 
-  return `<g>${tip(c, `Kapı · içeride ${d.inside} / ${d.total} ajan${d.hidden ? ` · +${d.hidden} çalışan daha` : ''}${d.inbound ? ` · dışarıdan ${d.inbound} mesaj` : ''}`)}${out}</g>`
+  return `<g>${tip(c, dil() === 'en' ? `Door · ${d.inside} of ${d.total} agents inside${d.hidden ? ` · +${d.hidden} more` : ''}${d.inbound ? ` · ${d.inbound} messages from outside` : ''}` : `Kapı · içeride ${d.inside} / ${d.total} ajan${d.hidden ? ` · +${d.hidden} çalışan daha` : ''}${d.inbound ? ` · dışarıdan ${d.inbound} mesaj` : ''}`)}${out}</g>`
 }
 
 /** Hücre içinde zemine basan nesne kutusu: arka kenara yaslı, şeridin (lane) üstünde. */
@@ -1454,11 +1558,11 @@ export function coffeeCorner(b: Box, d: { done: number; brewAt?: number }, c: Dr
     cupsD += `M${n(x)} ${n(y)}h${n(cupW)}l${n(-cupW * 0.12)} ${n(cupW * 1.1)}h${n(-cupW * 0.76)}z`
   }
   if (cupsD) out += `<path d="${cupsD}" fill="${p.paper}" stroke="#8A8178" stroke-width="${n(cupW * 0.06)}"/>`
-  // sayaç tezgâhın önünde değil, duvarda pirinç levhada: kahve içenler tezgâhın önünde durur, yazıyı örtmez
-  const label = fitText([`${d.done} iş bitti`, `${d.done} bitti`, `${d.done}`], cw * 0.6 - fs * 0.7, fs, true)
-  if (label) out += plate(cx0 + cw * 0.68, b.y + fs + 2, label, fs, c)
+  // 2.1: the counter's sign names the corner (the finished jobs are its cups, and on the scoreboard)
+  const label = fitText(dil() === 'en' ? ['Coffee break', 'Coffee'] : ['Kahve molası', 'Kahve'], cw * 0.6 - fs * 0.7, fs, true)
+  if (label) out += plate(cx0 + cw * 0.64, cy + counterH * 0.55 + fs * 0.3, label, fs, c)
 
-  return `<g>${tip(c, `Kahve köşesi · ${d.done} görev bitti`)}${out}</g>`
+  return `<g>${tip(c, dil() === 'en' ? `Coffee corner · ${d.done} jobs done (a cup each)` : `Kahve köşesi · ${d.done} görev bitti (her biri bir bardak)`)}${out}</g>`
 }
 
 const sofaBox = (b: Box): Box => standBox(b, b.w * 0.8, Math.min(b.h * 0.45, b.w * 0.35))
@@ -1541,8 +1645,9 @@ export function fillerCell(cell: Box, kind: CellKind, data: FillerData, c: DrawC
     case 'globe':
       return globe(tall(Math.min(cell.w * 0.4, hh * 0.5), hh * 0.85), { web: data.web ?? 0, active: Boolean(data.webActive) }, c)
     case 'plants': {
+      // 2.1: plain furniture (a full office's spare cell): no numbers on it
       const w = Math.min(cell.w * 0.22, hh * 0.35)
-      return plant(tall(w, hh * 0.85, 0.25), { turns: data.turns ?? 0 }, c) + plant(tall(w * 0.8, hh * 0.6, 0.6), { turns: Math.max(0, (data.turns ?? 0) - 4) }, c)
+      return plant(tall(w, hh * 0.85, 0.25), { turns: 0, decor: true }, c) + plant(tall(w * 0.8, hh * 0.6, 0.6), { turns: 0, decor: true }, c)
     }
     case 'coffee':
       return coffeeCorner(cell, { done: 0 }, c)
@@ -1556,14 +1661,16 @@ export function fillerCell(cell: Box, kind: CellKind, data: FillerData, c: DrawC
 // Masa hücreye aittir (iskelet), kişisel katman (ekran içeriği, kart, panel, evrak, kupa, zarf) işçiye.
 
 export type DeskData = {
-  num: number; card: string; color: string; external: boolean; badge?: 'agy'; duty?: Duty
-  model: string; effort: 0 | 1 | 2 | 3 | 4 | 5 | 6; effortText?: string; state: string; tone: 'busy' | 'idle' | 'wait' | 'fail' | 'done' | 'off'; mins?: number
+  num: number; card: string; color: string; external: boolean; badge?: PlatformBadge; duty?: Duty
+  model: string; /** the name up to its version ('GPT-6.2'), for a card too narrow for the whole */ modelShort?: string; effort: 0 | 1 | 2 | 3 | 4 | 5 | 6; effortText?: string; state: string; tone: 'busy' | 'idle' | 'wait' | 'fail' | 'done' | 'off'; mins?: number
   tools: number; screen: ScreenView; unread: boolean; tired: 0 | 1 | 2 | 3; seed: string; bootAt?: number; packAt?: number
   /** a side activity prop stands at the desk's right end (0.9): the lamp is left out */
   lampOff?: boolean
   /** awaiting user approval (#27): blinking amber desk beacon (`fast` >= 120s) */
   permWait?: { fast: boolean }
 }
+
+const BADGE_ID: Readonly<Record<PlatformBadge, string>> = { agy: 'agy', codex: 'cx', session: 'ot' }
 
 const TONE: Record<DeskData['tone'], string> = { busy: '#5EE07A', idle: '#7E8794', wait: '#FFB547', fail: '#FF6B5B', done: '#60A5FA', off: '#3A3F46' }
 
@@ -1594,7 +1701,7 @@ export function deskDefs(c: DrawCtx, only?: DeskVariant): string {
   }
   // ortak: görev simgeleri, platform rozetleri, masa lambası (yanık/sönük)
   for (const duty of ['builder', 'critic', 'evaluator', 'explorer', 'planner'] as Duty[]) out += `<symbol id="pk-du-${duty}" viewBox="0 0 9 9" width="9" height="9" overflow="visible">${dutyIcon(duty, 0, 0)}</symbol>`
-  out += `<symbol id="pk-agy" viewBox="0 0 12 12" width="12" height="12">${platformBadge('agy', 0, 0, 12)}</symbol>`
+  for (const [id, kind] of [['agy', 'agy'], ['cx', 'codex'], ['ot', 'session']] as const) out += `<symbol id="pk-${id}" viewBox="0 0 12 12" width="12" height="12">${platformBadge(kind, 0, 0, 12)}</symbol>`
   const lamp = (head: string) => `<path d="M-4 0h8M0 0l-3 -11l-5 2" fill="none" stroke="#3A3F46" stroke-width="1.6" stroke-linecap="round"/><path d="M-6 -10l-6 4l3 3z" fill="${head}"/>`
   out += `<symbol id="pk-l1" viewBox="-14 -14 20 15" width="20" height="15" overflow="visible">${lamp('#FDE68A')}</symbol><symbol id="pk-l0" viewBox="-14 -14 20 15" width="20" height="15" overflow="visible">${lamp('#4B5563')}</symbol>`
 
@@ -1612,6 +1719,9 @@ export function deskBack(cell: Box, v: DeskVariant, d: DeskData | null, c: DrawC
   const Y = (y: number) => m.y + y
   // gölge; dolu masada işçi renginde halı
   let out = `<ellipse cx="${n(X(g.w / 2))}" cy="${n(Y(g.lane.y - 1))}" rx="${n(g.slab.w * 0.5)}" ry="${n(g.lane.h * 0.45)}" fill="${d ? d.color : '#000'}" opacity="${d ? 0.2 : 0.22}"/>`
+  // 2.1: a desk that waits for the person (approval, an answer): a slow amber glow on the floor around it,
+  // plain to see from across the office, calm enough to leave on
+  if (d?.tone === 'wait' && !c.lite) out += `<ellipse cx="${n(X(g.w / 2))}" cy="${n(Y(g.lane.y - 1))}" rx="${n(g.slab.w * 0.6)}" ry="${n(g.lane.h * 0.7)}" fill="none" stroke="#FFB547" stroke-width="${W(c, 2, 1.6)}" opacity=".35"${c.motion ? ' style="animation:phalo 2.8s infinite"' : ''}/>`
   // sandalye: dolu masada karakterin arkasında, boş masada içeri itilmiş
   const cw = g.charSize * 0.78
   const ch = g.charSize * 0.62
@@ -1643,7 +1753,18 @@ export function deskFront(cell: Box, v: DeskVariant, d: DeskData | null, c: Draw
   const m = deskModuleBox(cell, v)
   const X = (x: number) => m.x + x
   const Y = (y: number) => m.y + y
-  let out = `<use href="#pk-d-${v}" x="${n(m.x)}" y="${n(m.y)}"/>`
+  // 2.1: the screen's light on the face of one at work (it flickers as the screen changes); behind the desk top
+  let light = ''
+  if (d && d.tone === 'busy' && !c.lite && d.screen.kind !== 'off' && d.screen.kind !== 'idle') {
+    const mo = g.monitor
+    const x1 = X(mo.x + mo.w * 0.94)
+    const x2 = X(g.seatX + g.charSize * 0.12)
+    const face = Y(g.deskTop - g.charSize * 0.95)
+    const ink = d.screen.kind === 'site' ? '#C7F9CC' : d.screen.kind === 'think' || d.screen.kind === 'plan' ? '#E9D5FF' : '#BFE3FF'
+    const anim = c.motion ? ` style="animation:pglow 2.4s ${n(-(hash(d.seed) % 240) / 100)}s infinite"` : ''
+    light = `<path d="M${n(x1)} ${n(Y(mo.y + mo.h * 0.1))}L${n(x2)} ${n(face)}V${n(Y(g.deskTop - 1))}L${n(x1)} ${n(Y(mo.y + mo.h * 0.72))}Z" fill="${ink}" opacity=".12"${anim}/>`
+  }
+  let out = `${light}<use href="#pk-d-${v}" x="${n(m.x)}" y="${n(m.y)}"/>`
   if (!d) return out + freeCard(m, v, c)
   out += R(X(g.slab.x), Y(g.slab.y + g.slab.h - 1), g.slab.w, 1, d.color, ' opacity=".9"')
   // lamba (sağ uç): meşgulken yanık
@@ -1705,7 +1826,7 @@ export function deskFront(cell: Box, v: DeskVariant, d: DeskData | null, c: Draw
   if (dutyW && d.duty) card += `<use href="#pk-du-${d.duty}" x="${n(base - cb.h * 0.05)}" y="${n(cy + cb.h * 0.19)}" width="${n(9 * iconK)}" height="${n(9 * iconK)}"/>`
   if (fit.lines.length === 2) fit.lines.forEach((l, i) => (card += T(labelX, cy + cb.h / 2 + fsL * 0.36 + (i - 0.5) * fsL * 1.06, l, fsL, '#F1F5F9', { w: 700 })))
   else card += T(labelX, cy + cb.h / 2 + fsL * 0.36, fit.lines[0] ?? '', fsL, '#F1F5F9', { w: 700 })
-  if (d.badge) card += `<use href="#pk-agy" x="${n(cx + cb.w - badgeW - cb.h * 0.15)}" y="${n(cy + (cb.h - badgeW) / 2)}" width="${n(badgeW)}" height="${n(badgeW)}"/>`
+  if (d.badge) card += `<use href="#pk-${BADGE_ID[d.badge]}" x="${n(cx + cb.w - badgeW - cb.h * 0.15)}" y="${n(cy + (cb.h - badgeW) / 2)}" width="${n(badgeW)}" height="${n(badgeW)}"/>`
   // mini panel yoksa (mini masa) durum ışığı kartta
   if (!g.panel) {
     card += `<circle cx="${n(cx + cb.w - cb.h * 0.35 - badgeW)}" cy="${n(cy + cb.h * 0.22)}" r="${n(cb.h * 0.12)}" fill="${TONE[d.tone]}"/>`
@@ -1713,7 +1834,7 @@ export function deskFront(cell: Box, v: DeskVariant, d: DeskData | null, c: Draw
     const rowH = whole.h - cb.h
     const fsMax = Math.min(F(c, MIN_PX, rowH * 0.7), rowH * 0.9)
     const avail = cb.w - cb.h * 0.5
-    const opts = d.effortText ? [`${d.model} · ${d.effortText}`, d.model] : [d.model]
+    const opts = [...(d.effortText ? [`${d.model} · ${d.effortText}`] : []), d.model, ...(d.modelShort ? [d.modelShort] : [])]
     const got = fitFont(opts, avail, fsMax, Math.min(fsMax, F(c, MIN_PX, 0)), true)
     if (got && readable(got.fs)) {
       const ty = cy + cb.h + rowH / 2 + got.fs * 0.34
@@ -1773,7 +1894,9 @@ export function deskFront(cell: Box, v: DeskVariant, d: DeskData | null, c: Draw
   // what it is doing ('Kod yazıyor'), when the plate has no room for it: a tab hanging under the desk's front
   if (!stateShown && d.state) out += stateTab(m, g, d, c)
 
-  return `<g>${tip(c, `${d.card} (#${d.num}) · ${d.model}${d.effortText ? ` · ${d.effortText} efor` : d.effort ? ` · efor ${d.effort}/5` : ''} · ${d.state}${d.mins !== undefined ? ` · ${d.mins} dk` : ''}`)}${out}</g>`
+  const effortTip = d.effortText ? ` · ${cevir('{e} efor', { e: d.effortText })}` : d.effort ? ` · ${cevir('efor {e}/5', { e: d.effort })}` : ''
+
+  return `<g>${tip(c, `${d.card} (#${d.num}) · ${d.model}${effortTip} · ${d.state}${d.mins !== undefined ? ` · ${cevir('{n} dk', { n: d.mins })}` : ''}`)}${out}</g>`
 }
 
 /**
@@ -1808,7 +1931,7 @@ function stateTab(m: Box, g: (typeof DESK_GEOM)[DeskVariant], d: DeskData, c: Dr
 type PanelPart = { t: string; k: 'model' | 'eff' | 'state' | 'sep' }
 type PlateSet = { lines: PanelPart[][]; level: 0 | 1 | 2; whole: boolean }
 type PlateSpec = { fs: number; level: number } | undefined
-type PlateText = Pick<DeskData, 'model' | 'effortText' | 'state' | 'mins'>
+type PlateText = Pick<DeskData, 'model' | 'modelShort' | 'effortText' | 'state' | 'mins'>
 
 /** The plate's possible line sets, richest first: the whole name on one line before any break. Level: 2 state and minutes, 1 state, 0 neither. */
 function plateSets(d: PlateText): PlateSet[] {
@@ -1849,6 +1972,7 @@ function plateSets(d: PlateText): PlateSet[] {
     }
   }
   add(0, true, [M(model)])
+  if (d.modelShort && d.modelShort !== model) add(0, false, [M(d.modelShort)])
 
   return out
 }
@@ -1954,7 +2078,7 @@ let GROUP: readonly GroupDesk[] = []
 const GROUP_MEMO = new Map<string, unknown>()
 /** The desks drawn together: their titles and plates share one size and one rule. */
 export function deskGroup(ds: readonly DeskData[]): void {
-  GROUP = ds.map(d => ({ card: d.card, badge: d.badge, duty: d.duty, model: d.model, effortText: d.effortText, state: d.state, mins: d.mins }))
+  GROUP = ds.map(d => ({ card: d.card, badge: d.badge, duty: d.duty, model: d.model, modelShort: d.modelShort, effortText: d.effortText, state: d.state, mins: d.mins }))
   GROUP_MEMO.clear()
 }
 function grouped<T>(key: string, make: () => T): T {
@@ -1995,9 +2119,10 @@ function fitFont(options: readonly string[], maxW: number, fsMax: number, fsMin:
 function freeCard(m: Box, v: DeskVariant, c: DrawCtx, next?: number): string {
   const cb = DESK_GEOM[v].card
   const fs = Math.min(F(c, 10, cb.h * 0.6), cb.h * 0.9)
-  const label = next ? fitText([`Sıradaki · #${next}`, `Sıradaki #${next}`, `#${next}`], cb.w - cb.h * 0.5, fs, true) : ''
+  // 2.1: the first free desk says it is the next one's, without a number (a hire number read as a random one)
+  const label = next ? fitText(dil() === 'en' ? ['Next one here', 'Next'] : ['Sıradaki burada', 'Sıradaki'], cb.w - cb.h * 0.5, fs, true) : ''
 
-  return `<rect x="${n(m.x + cb.x)}" y="${n(m.y + cb.y)}" width="${n(cb.w)}" height="${n(cb.h)}" rx="${n(cb.h * 0.3)}" fill="none" stroke="#7E8794" stroke-width="${W(c, 1, cb.h * 0.06)}" stroke-dasharray="${n(cb.h * 0.2)} ${n(cb.h * 0.2)}"/>${label ? T(m.x + cb.x + cb.w / 2, m.y + cb.y + cb.h / 2 + fs * 0.36, label, fs, '#9CA3AF', { a: 'middle', w: 700 }) : ''}`
+  return `<rect x="${n(m.x + cb.x)}" y="${n(m.y + cb.y)}" width="${n(cb.w)}" height="${n(cb.h)}" rx="${n(cb.h * 0.3)}" fill="none" stroke="#7E8794" stroke-width="${W(c, 1, cb.h * 0.06)}" stroke-dasharray="${n(cb.h * 0.2)} ${n(cb.h * 0.2)}"/>${label ? T(m.x + cb.x + cb.w / 2, m.y + cb.y + cb.h / 2 + fs * 0.36, label, fs, c.theme === 'light' ? '#2F2A24' : '#9CA3AF', { a: 'middle', w: 700 }) : ''}`
 }
 
 /**
@@ -2007,7 +2132,7 @@ function freeCard(m: Box, v: DeskVariant, c: DrawCtx, next?: number): string {
 export function freeDesk(cell: Box, v: DeskVariant, c: DrawCtx, next?: number): string {
   const m = deskModuleBox(cell, v)
 
-  return `<g opacity="${next ? 0.62 : 0.5}">${tip(c, next ? `Boş masa: sıradaki ajan (#${next}) buraya oturur` : 'Boş masa: yeni gelenler için yer')}${deskBack(cell, v, null, c)}<use href="#pk-d-${v}" x="${n(m.x)}" y="${n(m.y)}"/>${freeCard(m, v, c, next)}</g>`
+  return `<g opacity="${next ? 0.62 : 0.5}">${tip(c, dil() === 'en' ? (next ? 'Free desk: the next agent sits here' : 'Free desk') : next ? 'Boş masa: sıradaki ajan buraya oturur' : 'Boş masa')}${deskBack(cell, v, null, c)}<use href="#pk-d-${v}" x="${n(m.x)}" y="${n(m.y)}"/>${freeCard(m, v, c, next)}</g>`
 }
 
 // ——— monitör içerikleri ————————————————————————————————————————
@@ -2029,7 +2154,7 @@ export function screenWords(text: string): string[] {
   const t = text.trim()
   const out: string[] = [t]
   const key = t.toLowerCase().replace(/[^a-z]/g, '')
-  out.push(...(TOOL_WORDS[key] ?? []))
+  out.push(...(TOOL_WORDS[key] ?? []).map(x => cevir(x)))
   const dot = t.lastIndexOf(' · ')
   if (dot > 0) out.push(...screenWords(t.slice(dot + 3)), t.slice(0, dot))
   const mcp = /^mcp__.*?__([^_].*)$/.exec(t)
@@ -2064,7 +2189,8 @@ function monitorIn(b: Box, scr: ScreenView, c: DrawCtx, seed: string): string {
     for (let i = 0; i < count; i++) dd += `M${n(x0)} ${n(y0 + i * step)}h${n(maxW * (0.45 + ((hash(seed + i) % 50) / 100)))}`
     return `<path d="${dd}" stroke="${color}" stroke-width="${n(lineW)}" stroke-linecap="round"/>`
   }
-  const label = (scr.label ?? '').trim()
+  // 2.1: a word the office wrote is said in the pane's language (a file or a command name is left as it is)
+  const label = cevir((scr.label ?? '').trim())
   /**
    * Başlık: sığmazsa önce anlamlı kısa biçimine iner ('Workflow' → 'Akış', 'Gemini 3.8 Flash' → 'Flash';
    * screenWords), o da sığmazsa sağdan '…' ile kısalır (dosya adında uzantı korunur); soldan kesilmez, kaymaz.
@@ -2151,14 +2277,14 @@ function monitorIn(b: Box, scr: ScreenView, c: DrawCtx, seed: string): string {
     case 'ext': {
       bg = '#10162A'
       const r = Math.min(h * 0.22, w * 0.12)
-      inner = `<g style="transform-origin:${n(w * 0.06 + r)}px ${n(h / 2)}px;${anim('pspin', 1.4, 'linear infinite')}"><circle cx="${n(w * 0.06 + r)}" cy="${n(h / 2)}" r="${n(r)}" fill="none" stroke="#F2B33D" stroke-width="${n(r * 0.35)}" stroke-dasharray="${n(r * 2.2)} ${n(r * 1.1)}"/></g>${title(label || 'Dış işçi çalışıyor', w * 0.1 + r * 2, h / 2 - fs * 0.6, '#FDE68A', w * 0.86 - r * 2, true)}`
+      inner = `<g style="transform-origin:${n(w * 0.06 + r)}px ${n(h / 2)}px;${anim('pspin', 1.4, 'linear infinite')}"><circle cx="${n(w * 0.06 + r)}" cy="${n(h / 2)}" r="${n(r)}" fill="none" stroke="#F2B33D" stroke-width="${n(r * 0.35)}" stroke-dasharray="${n(r * 2.2)} ${n(r * 1.1)}"/></g>${title(label || cevir('Dış işçi çalışıyor'), w * 0.1 + r * 2, h / 2 - fs * 0.6, '#FDE68A', w * 0.86 - r * 2, true)}`
       break
     }
     case 'tool': {
       bg = '#1B2430'
       const r = Math.min(h * 0.22, w * 0.12)
       const gx = w * 0.06 + r
-      inner = `<circle cx="${n(gx)}" cy="${n(h / 2)}" r="${n(r)}" fill="none" stroke="#94A3B8" stroke-width="${n(r * 0.5)}" stroke-dasharray="${n(r * 0.5)} ${n(r * 0.36)}"/><circle cx="${n(gx)}" cy="${n(h / 2)}" r="${n(r * 0.35)}" fill="#94A3B8"/>${title(label || 'Araç', w * 0.1 + r * 2, h / 2 - fs * 0.6, '#E2E8F0', w * 0.86 - r * 2, true, true)}`
+      inner = `<circle cx="${n(gx)}" cy="${n(h / 2)}" r="${n(r)}" fill="none" stroke="#94A3B8" stroke-width="${n(r * 0.5)}" stroke-dasharray="${n(r * 0.5)} ${n(r * 0.36)}"/><circle cx="${n(gx)}" cy="${n(h / 2)}" r="${n(r * 0.35)}" fill="#94A3B8"/>${title(label || cevir('Araç'), w * 0.1 + r * 2, h / 2 - fs * 0.6, '#E2E8F0', w * 0.86 - r * 2, true, true)}`
       break
     }
     case 'idle':
@@ -2192,7 +2318,8 @@ function monitorIn(b: Box, scr: ScreenView, c: DrawCtx, seed: string): string {
 
 // ——— patron masası ———————————————————————————————————————————————
 
-export type BossDeskData = { state: string; model: string; effort?: string; screen: ScreenView; unread: number; ringing: boolean; reports: number; mug: boolean }
+/** `counter`: the live subagent count's text from the longest to the shortest form (the caller words it, in the chosen language). */
+export type BossDeskData = { state: string; model: string; effort?: string; screen: ScreenView; unread: number; ringing: boolean; reports: number; mug: boolean; counter?: readonly string[] }
 
 /** Patron masasının geometrisi (kutu içinde): ayak noktası layout'taki taht noktasıyla aynı (BOSS_DESK_TOP). */
 export function bossDeskGeom(b: Box): { seat: Pt; slabY: number; slabH: number; frontY: number; frontH: number; legY: number; throne: Box; monitor: Box } {
@@ -2254,7 +2381,8 @@ export function bossDeskFront(b: Box, d: BossDeskData, c: DrawCtx): string {
   const fs = Math.min(F(c, 10, b.h * 0.085), g.frontH * 0.36)
   // harf aralığı (0,06 em) genişliğe katılır
   const plateW = (s: string) => textWidth(s, fs, true) + s.length * fs * 0.06
-  const plateTxt = [`PATRON · ${d.state}`, 'PATRON'].find(s => plateW(s) <= w0 * 0.62) ?? 'PATRON'
+  const bossWord = dil() === 'en' ? 'BOSS' : 'PATRON'
+  const plateTxt = [`${bossWord} · ${d.state}`, bossWord].find(s => plateW(s) <= w0 * 0.62) ?? bossWord
   const pw = Math.min(w0 * 0.7, plateW(plateTxt) + fs * 1.6)
   const ph = fs * 1.6
   const px = b.x + b.w / 2 - pw / 2
@@ -2271,7 +2399,16 @@ export function bossDeskFront(b: Box, d: BossDeskData, c: DrawCtx): string {
   const modelTxt = fit?.text ?? ''
   const fsM = fit?.fs ?? fsM0
   const frontBottom = g.frontY + g.frontH - Math.max(1, g.frontH * 0.12)
-  if (modelTxt && py + ph + fsM * 1.15 <= frontBottom) {
+  // the live subagent count, labelled, on its own line under the plate: it keeps its line before the model does
+  const fsC0 = F(c, 9, b.h * 0.06)
+  const fitC = d.counter && d.counter.length > 0 ? fitFont(d.counter, w0 * 0.92, fsC0, Math.min(fsC0, F(c, MIN_PX, 0)), true) : undefined
+  const counterH = fitC ? fitC.fs * 1.3 : 0
+  const modelFits = modelTxt !== '' && py + ph + fsM * 1.15 + counterH <= frontBottom
+  if (fitC && readable(fitC.fs)) {
+    const yC = Math.min(py + ph + fitC.fs * 1.15 + (modelFits ? fsM * 1.15 : 0), frontBottom - fitC.fs * 0.22)
+    if (yC - fitC.fs * 0.8 >= py + ph) out += T(b.x + b.w / 2, yC, fitC.text, fitC.fs, gold, { a: 'middle', w: 700 })
+  }
+  if (modelTxt && (modelFits || (!fitC && py + ph + fsM * 1.15 <= frontBottom))) {
     const y = Math.min(py + ph + fsM * 1.1, frontBottom - fsM * 0.22)
     const cut = d.effort && modelTxt !== d.model ? modelTxt.length - d.effort.length : -1
     // the effort in the plate's gold, the model in its grey
@@ -2315,5 +2452,5 @@ export function bossDeskFront(b: Box, d: BossDeskData, c: DrawCtx): string {
     out += `<circle cx="${n(ix + iw)}" cy="${n(top - 12 * u)}" r="${n(ur)}" fill="#EF4444"/>${T(ix + iw, top - 12 * u + uf * 0.36, num, uf, '#fff', { a: 'middle', w: 800 })}`
   }
 
-  return `<g>${tip(c, `Patron · ${d.state} · ${d.model}${d.effort ? ` · ${d.effort} efor` : ''}${d.unread ? ` · ${d.unread} okunmamış` : ''}`)}${out}</g>`
+  return `<g>${tip(c, cevir('Patron · {s} · {m}', { s: d.state, m: d.model }) + (d.effort ? ` · ${cevir('{e} efor', { e: d.effort })}` : '') + (d.unread ? cevir(' · {n} okunmamış', { n: d.unread }) : ''))}${out}</g>`
 }

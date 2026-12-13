@@ -1,0 +1,68 @@
+# Changelog
+
+All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
+
+## 2.5.1 (2026-12-13)
+
+### Fixed
+- **Engine first.** Claude Code's own auto-compaction can run in the middle of a turn, the office only between turns. When the engine's threshold is at or below the office's, the office no longer races it and stands aside; the dashed line on the water cooler then shows the engine's threshold (*motor*). With no known engine threshold the old behaviour stays.
+- **Locks and timeouts.** A compaction that a hook vetoed, that failed or that was cut short by a new turn no longer blocks the next attempt. After any compaction (the engine's, `/compact`, the usage band's) the office waits until the context is measured again and at least 3 minutes have passed, so it never summarises a summary. The percentage right after a compaction is no longer kept from before it.
+- **Shared setting.** A newer setting is never overwritten by an older shared file; if the shared file cannot be written, a toast says the setting only holds in this pane. The chat id is read again after `/clear`.
+- **Context scale.** The context and its threshold are drawn on the model's own window, as the top bar reads it.
+
+### Changed
+- README (EN/TR): new "Auto-compaction: who compacts?" diagram and the recommended engine setting, `"autoCompactWindow": 400000` in `~/.claude/settings.json`, with `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` left unset; generic file names in the captions; a note on what is blurred in the pictures.
+- A `.gitignore` for `.claude-plugin/types/` and `node_modules/`.
+
+## 2.5.0 (2026-12-13)
+
+### Fixed
+- **Outside agents of another chat no longer sit in this chat's office.** With several chats open, a Codex or Antigravity run started by one chat showed as a desk in every chat's office. Each office now knows its own Claude Code host process and keeps an ownership book of its own shell calls (platform and time only, `sahiplik.<chat>.json`); a run hosted by another chat, or matched better by another chat's call, is skipped. Runs nobody started from a chat (your own terminal, the Codex app) still show everywhere (`hooks/sahiplik.ts`, `tests/sahiplik.test.tsx`).
+- **Light theme.** The theme is read from the desktop app's real config file (`%APPDATA%\Claude`, else the packaged app's `%LOCALAPPDATA%\Claude-Data\<id>\config.json`); when the app follows the system, Windows' own setting is read with `reg query` at most once a minute. Before, the office was always drawn dark.
+
+### Changed
+- **One forecast with the usage band.** When `kota-bandi` runs, the office uses its shared forecast (`kota-tahmin.json`) for the same window; a forecast older than 3 minutes or for another window is ignored.
+- **Cheaper process look.** Two name-filtered `tasklist` calls run first; PowerShell starts only when a new Codex or Antigravity process appears, and an unchanged set of processes reuses the last result.
+- **Weekly cost** starts at the weekly limit's own reset instead of a fixed Sunday 10:00.
+- **Team tab** is a tree: each subagent sits indented under the one that hired it.
+- `plugin.json` declares `network.hosts: []`: the office makes no network requests.
+
+## 2.4.2
+
+### Changed
+- **Resource guard.** Once a day the office's own folder and the shared auto-compact folder drop stale temporary (`.tmp`, older than 1 hour) and lock (`.kilit`, older than 15 minutes) files; the cost cache and process-look result are kept. The cost scan runs with a time budget (150 s, resumed on the next pass), a 768 MB heap ceiling and a 250 000-message cap, and does not rewrite an unchanged cache.
+- **One adaptive timer** drives every recurring job: once a second while the office is in use, slower when idle; a second `session.start` (for example `/clear`) no longer doubles the timers.
+- Endless animations are capped at about 30 steps a second; the picture keeps under 128 KB and 2 400 elements; a pane not drawn for 2 minutes is treated as hidden and redrawn less often.
+- In-memory maps and sets are capped. A small "Kaynak kullanımı" (resource use) line in the settings shows files, size and the last cleanup (`hooks/kaynak.ts`, `tests/kaynak.test.tsx`, `tests/v242.test.tsx`).
+
+## 2.4.0
+
+### Changed
+- **Redesign in zones:** wall (sign, clock, scoreboard), gauge rack (a cabinet in a wide pane, a band in the middle, one row under 380 px), boss strip, desk grid, ticker.
+- **Labelled gauges:** every number has its label under it (BAĞLAM DOLULUĞU, HAFTALIK KALAN, BU HIZLA BİTER, BUGÜN, BU SOHBET, AJAN AKTİF, TUR, OKUMA, YAZIM, KOMUT, WEB, ARAMA, BİTEN İŞ). The allowance reads as what is **left** everywhere. Plans without a 5-hour window (Ultra) show none; a per-model weekly counter only fills its own battery cell.
+- **Desk badges:** `>_` Codex, an up-arrow Antigravity, two windows another Claude Code chat. Model names are shortened on narrow cards.
+- Animations: screen light at work, an amber ring on a desk waiting for you, idle breathing, a shake and red "!" on errors, amber/red marks on the boss as the allowance runs low, walkers drawn in depth order.
+- Settings: size −/+ (70 to 130 %) and a legend under the picture. The smallest pane is 260 px wide.
+
+## 2.3.0
+
+### Fixed
+- **Agent count.** Kadran's snapshot also lists every other Claude Code chat's loops on the computer; the office seated them and showed dozens of desks for one or two real helpers. Now only Codex and Antigravity agents sit from Kadran; this chat's Claude agents come from the engine's own list. A finished agent says *Bitirdi* for 7 s and walks out after 6 s.
+
+### Added
+- **Codex session logs.** Codex runs that Kadran does not see (the desktop app, `codex exec`) sit from `~/.codex/sessions` (or `CODEX_HOME`). Only structure is read: session id, subagent parent and nickname, model, effort, whether a turn is open, the kind of tool call. Logs over 3.5 MB are not read; their desk takes the model and effort from Codex's config. A run Kadran also lists is one desk (`hooks/codex.ts`).
+- **New model names** are parsed by a general rule (family, version, up to two name words) instead of a fixed list (`hooks/model.ts`).
+- **Boss counter** on the boss desk: *ALT AJAN n · Claude a · Codex b · Antigravity c*, desks at work only.
+- **Cost tab** (*Maliyet*): what this chat, today, this week and this month would cost at API list prices; input, output, 5-minute and 1-hour cache writes and cache reads priced apart. Prices live in one place, `hooks/fiyat.ts`. Token totals come from `scripts/maliyet-tara.mjs` (Node.js), which reads only the `usage`, `model`, `message.id` and `timestamp` fields of `~/.claude/projects/**/*.jsonl`, de-duplicates by message id and scans incrementally. Kadran's `maliyet.json` is used for today and the month when it is fresh.
+- **Language:** Ayarlar → *Dil: Türkçe / Language: English*; the toolbar, tabs, cost panel, team list and the labels, states and bubbles in the picture are translated (`hooks/dil.ts`, `hooks/dil-sozluk.ts`).
+
+### Changed
+- **Kadran first:** the snapshot folder is looked up in `KADRAN_DIZINI`, `%LOCALAPPDATA%\Kadran`, then the older `CETVEL_DIZINI`, `%LOCALAPPDATA%\Cetvel`. Kadran was formerly named Cetvel (Burette in English).
+- An agent needs an event within the last 3 minutes to take a desk for the first time (was 10).
+
+### Public build
+- The author's private orchestration platform and its mascot are not part of the published plugin; Codex runs on an open model (GLM, DeepSeek and others) show as Codex.
+
+## 1.2.0
+
+First public release: the pane-filling office, three original platform figures, moving desks, nested subagents, activity and error animations, auto-compaction shared with the usage band, and the optional Burette (now Kadran) bridge.

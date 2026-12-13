@@ -2,12 +2,14 @@
 // panels). The layout (layout.ts) fits the office to the pane's own size; the scene
 // (scene.ts) draws it in office units and this file scales it to the pane's pixels, so
 // the office fills the pane to its edges at any size and shape.
-import type { Breakdown, Daily, FeedItem, MascotKind, Stats, Talk, Turn, Usage, Worker } from '../types'
+import type { Breakdown, Costs, Daily, FeedItem, MascotKind, Stats, Talk, Turn, Usage, Worker } from '../types'
 import type { Box, Move, OfficeLayout } from './layout'
 import { layoutOffice } from './layout'
+import { dil, pct, t } from './dil'
+import { genelPencereler, kalanPct, planSekli } from './kota'
 import { MASCOT_INFO, clip, esc, fmtTokens, forecast, mascotFor } from './logic'
 import type { Forecast, Sample } from './logic'
-import { STYLE, actCapFor, phaseLock, preferActs, sceneBg, sceneParts, withDefs } from './scene'
+import { STYLE, actCapFor, capFps, phaseLock, preferActs, sceneBg, sceneParts, svgNodes, withDefs } from './scene'
 
 // Claude's own look for the context tab: warm graphite or ivory paper, clay as the loud colour
 type Palette = Record<'bg' | 'panel' | 'panelHi' | 'line' | 'track' | 'tile' | 'text' | 'muted' | 'dim' | 'orange' | 'claude' | 'cyan' | 'violet' | 'gold' | 'green' | 'amber' | 'red', string>
@@ -64,6 +66,8 @@ const PAD = 16
 const GAP = 14
 /** The Svg element takes at most 131072 characters; the full picture gives way to the lighter one past this. */
 const SVG_ROOM = 128_000
+/** The picture's element ceiling: a crowded office goes to the lighter picture before the browser has to build more than this (the fullest office, 26 desks, is some 1 450). */
+export const SVG_NODES = 2_400
 
 const n1 = (v: number) => Math.round(v * 10) / 10
 
@@ -97,10 +101,12 @@ export type HudInput = {
   width: number
   /** the pane's height in pixels: the drawing fills it exactly, never scrolls */
   fill?: number
-  /** auto compact as set: marked on the water cooler */
-  autoCompact?: { isOn: boolean; at: number }
+  /** auto compact as set: marked on the water cooler (`motor`: the engine's own threshold, lower than the office's) */
+  autoCompact?: { isOn: boolean; at: number; motor?: boolean }
   /** today's cost across chats */
   daily?: Daily
+  /** the cost panel's figures: the scoreboard's BUGÜN and BU SOHBET come from here when it has them */
+  costs?: Costs
   /** orders, reports and messages between the desks */
   talks?: readonly Talk[]
   /** when the previous frame was drawn: what happened since replays from its start */
@@ -130,14 +136,15 @@ export function limitForecast(usage: Usage, kind: string, now: number): { pct: n
 /** The model families an office can seat, in the order a tie shows them. */
 const KIND_ORDER: readonly MascotKind[] = ['claude', 'gpt', 'agy', 'boss']
 
-/** A platform's short name for a sentence: "Claude", "GPT", "Antigravity". */
-function kindName(kind: MascotKind): string {
-  return MASCOT_INFO[kind].label
+/** A platform's name for a sentence: "Claude", "Codex", "Antigravity" (the platform, never the model family). */
+export function kindName(kind: MascotKind): string {
+  return kind === 'gpt' ? 'Codex' : MASCOT_INFO[kind].label
 }
 
 /** The pane's size in pixels, as the drawing takes it. */
 function paneSize(input: HudInput): { W: number; H: number } {
-  return { W: Math.round(Math.max(340, Math.min(3200, input.width))), H: Math.round(Math.max(380, Math.min(4000, input.fill ?? 760))) }
+  // #8: down to 260 × 300 px (the pane's own minimum; the office lays out a compact office for it)
+  return { W: Math.round(Math.max(260, Math.min(3200, input.width))), H: Math.round(Math.max(300, Math.min(4000, input.fill ?? 760))) }
 }
 
 export function hudSvg(input: HudInput): { svg: string; alt: string; width: number; height: number } {
@@ -146,7 +153,7 @@ export function hudSvg(input: HudInput): { svg: string; alt: string; width: numb
   // full, then lite, then lighter still (the newest talk only, then the settled picture) until it fits
   let hud = buildHud(input, L, W, H, false)
   for (const squeeze of [0, 1, 2]) {
-    if (hud.svg.length <= SVG_ROOM) break
+    if (hud.svg.length <= SVG_ROOM && svgNodes(hud.svg) <= SVG_NODES) break
     hud = buildHud(input, L, W, H, true, squeeze)
   }
   // a crowded office whose full picture leaves no room for the activity props: the lite one shows them
@@ -165,23 +172,27 @@ export function hudSvg(input: HudInput): { svg: string; alt: string; width: numb
     }
   }
 
-  return { svg: phaseLock(hud.svg, input.now), alt: hud.alt, width: hud.width, height: hud.height }
+  // the loops pick up where the clock says (phaseLock), and none redraws the picture faster than ~30 times a second (capFps)
+  return { svg: capFps(phaseLock(hud.svg, input.now)), alt: hud.alt, width: hud.width, height: hud.height }
 }
 
 type Built = { svg: string; alt: string; width: number; height: number; lite: boolean; dropped: number }
 
 function buildHud(input: HudInput, L: OfficeLayout, W: number, H: number, lite: boolean, squeeze = 0): Built {
   const { workers, usage, turn, now, motion } = input
-  const five = limitForecast(usage, 'five_hour', now)
-  const week = limitForecast(usage, 'seven_day', now)
+  // the plan's own windows: no 5-hour one on a plan without it (Ultra)
+  const plan = planSekli(usage.limits)
+  const five = plan.five ? limitForecast(usage, plan.five.kind, now) : undefined
+  const week = plan.week ? limitForecast(usage, plan.week.kind, now) : undefined
   const bg = sceneBg(THEME)
   // the office with its activity props: drawn again with less room for them when the defs do not fit (scene.withDefs)
   const scene = withDefs(cap => {
     const parts = sceneParts(
       {
         workers, usage, turn, now, motion,
-        stats: input.stats, daily: input.daily, feed: input.feed,
+        stats: input.stats, daily: input.daily, costs: input.costs, feed: input.feed,
         autoCompactAt: input.autoCompact?.isOn ? input.autoCompact.at : undefined,
+        autoCompactMotor: input.autoCompact?.motor,
         fiveFullAt: five?.f.fullAt, weekFullAt: week?.f.fullAt,
         talks: input.talks, lastFrameAt: input.lastFrameAt,
         layout: L, moves: input.moves, relayout: input.relayout, settled: input.settled, theme: THEME,
@@ -207,11 +218,12 @@ function buildHud(input: HudInput, L: OfficeLayout, W: number, H: number, lite: 
     tally.set(kind, (tally.get(kind) ?? 0) + 1)
   }
   const mix = [...tally.entries()].sort((a, b) => b[1] - a[1] || KIND_ORDER.indexOf(a[0]) - KIND_ORDER.indexOf(b[0]))
-  const lim = (label: string, lf?: { pct: number; f: Forecast }) => (lf ? `${label} %${Math.round(lf.pct)} (${lf.f.line})` : '')
+  // the allowance reads as what is LEFT everywhere
+  const lim = (label: string, lf?: { pct: number; f: Forecast }) => (lf ? t('{l} {p} kalan ({f})', { l: label, p: pct(kalanPct(lf.pct)), f: lf.f.line }) : '')
   const crewAlt = mix.length > 0 ? `Ekip: ${mix.map(([kind, n]) => `${n} ${kindName(kind)}`).join(', ')}.` : ''
   const chatter = input.talks ? input.talks.filter(t => now - t.t <= 60_000 && t.t <= now).length : undefined
   const chatAlt = chatter === undefined ? '' : chatter > 0 ? `Son 60 sn'de ${chatter} mesajlaşma.` : `Son 60 sn'de mesajlaşma yok.`
-  const alt = [scene.alt, `Bağlam %${Math.round(usage.ctxPct ?? 0)}.`, lim('5 saat', five), lim('Haftalık', week), crewAlt, chatAlt].filter(Boolean).join(' ')
+  const alt = [scene.alt, t('Bağlam {p}.', { p: usage.ctxPct === undefined ? '—' : pct(usage.ctxPct) }), lim(t('5 saat'), five), lim(t('Haftalık'), week), crewAlt, chatAlt].filter(Boolean).join(' ')
 
   // (the characters, the activities and the icons went in last, only as many as fit under the surface's limit)
   return { svg: scene.svg, alt, width: W, height: H, lite, dropped: scene.dropped }
@@ -276,7 +288,7 @@ export function breakdownHud(b: Breakdown, width: number): { svg: string; alt: s
     parts.push(`<rect x="${n1(x)}" y="${PAD + 72}" width="${n1(w)}" height="14" fill="${CATEGORY_COLORS[i % CATEGORY_COLORS.length]}"><title>${esc(`${categoryName(c.name)}: ${fmtTokens(c.tokens)}`)}</title></rect>`)
     x += w
   })
-  if (b.autocompact !== undefined) parts.push(`<rect x="${n1(PAD + 18 + (bw * b.autocompact) / 100)}" y="${PAD + 66}" width="2" height="26" fill="${C.text}"><title>Otomatik sıkıştırma eşiği</title></rect>`)
+  if (b.autocompact !== undefined) parts.push(`<rect x="${n1(PAD + 18 + (bw * b.autocompact) / 100)}" y="${PAD + 66}" width="2" height="26" fill="${C.text}"><title>${t('Otomatik sıkıştırma eşiği · motor')}</title></rect>`)
   const cols = iw >= 700 ? 3 : 2
   const cw = bw / cols
   used.forEach((c, i) => {

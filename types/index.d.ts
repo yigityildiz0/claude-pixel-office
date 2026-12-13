@@ -1,4 +1,4 @@
-// Claude Ofis: the values the pane draws from, held in $.state for the session.
+// Piksel Ofis: the values the pane draws from, held in $.state for the session.
 
 /** What a worker is doing right now; picks its animation. */
 export type Activity =
@@ -133,6 +133,8 @@ export type Worker = {
   idleSince?: number
   /** Çalıştığı platform (maskotu belirler, modelden bağımsız): 'gpt' Codex, 'agy' Antigravity (rozetli) */
   via?: 'gpt' | 'agy'
+  /** Kadran'ın bildirdiği platform (rozet için): codex, antigravity, başka bir Claude Code oturumu */
+  platform?: 'codex' | 'antigravity' | 'claude_dis'
   /** İş akışı koşusu (agent.spawn e.workflow.runId) ve koşudaki sırası (agentIndex): durdurma ve yeniden koşu bunlarla bulunur */
   runId?: string
   wfIndex?: number
@@ -276,6 +278,12 @@ export type Usage = {
 /** What today has cost across every chat this mod ran in (API-equivalent dollars). */
 export type Daily = { day: string; usd: number; sessions: number; at: number }
 
+/** One cost figure: USD at the API list prices ("if you had bought it from the API") and where it came from. */
+export type CostFigure = { usd?: number; src?: 'kadran' | 'yerel' | 'motor' }
+
+/** The cost panel: this chat, today (every Claude Code chat on this computer), this week (Sunday 10:00 Istanbul), this month. */
+export type Costs = { at: number; chat: CostFigure; today: CostFigure; week: CostFigure; month: CostFigure; estimated: boolean; unknown: number; weekStart: number; scanning?: boolean; failed?: boolean }
+
 export type Turn = {
   active: boolean
   model?: string
@@ -306,9 +314,20 @@ export type Breakdown = {
   agents: BreakdownItem[]
 }
 
-export type Tab = 'ofis' | 'ekip' | 'akis' | 'baglam'
+export type Tab = 'ofis' | 'ekip' | 'akis' | 'baglam' | 'maliyet'
 
-export type UiPrefs = { tab: Tab; motion: boolean; compact: boolean; hints?: boolean; settings?: boolean }
+export type UiPrefs = {
+  tab: Tab
+  motion: boolean
+  compact: boolean
+  hints?: boolean
+  settings?: boolean
+  lang?: 'tr' | 'en'
+  /** 2.4: tema: yoksa ya da 'otomatik' ise yüzeyin kendi teması (masaüstü uygulaması, VS Code) */
+  tema?: 'otomatik' | 'acik' | 'koyu'
+  /** 2.4: panel hücresinin piksel tahmininin düzeltmesi (Ayarlar → Boyut), 0,7–1,3 */
+  olcek?: number
+}
 
 export type Stats = {
   tools: Record<string, number>
@@ -343,6 +362,7 @@ declare module 'claude-code' {
       theme: Shaped<'dark' | 'light'>
       frame: Shaped<number>
       daily: Shaped<Daily>
+      costs: Shaped<Costs>
       talks: Shaped<Talk[]>
     }
   }

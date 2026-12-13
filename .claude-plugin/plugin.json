@@ -1,6 +1,6 @@
 {
   "name": "piksel-ofis",
-  "version": "1.2.0",
+  "version": "2.5.1",
   "description": "Claude'un çalışmasını paneli kaplayan canlı bir piksel ofis olarak gösterir: taçlı patron, masalarda yürüyerek yer değiştiren alt ajanlar, su sebilinde bağlam, bataryada kullanım hakkı.",
   "author": {
     "name": "yigityildiz0",
@@ -10,6 +10,9 @@
   "repository": "https://github.com/yigityildiz0/claude-pixel-office",
   "license": "MIT",
   "types": "./types/index.d.ts",
+  "network": {
+    "hosts": []
+  },
   "userConfig": {
     "otomatikAc": {
       "type": "boolean",

@@ -4,7 +4,7 @@
 // Every timed piece sits on the wall clock (events.ts): a redraw shows the same moment the same
 // way, and a frame drawn `settled` leaves out everything that ends by itself, so the pane only
 // paints again when something it shows for good has changed.
-import type { ActLoop, Activity, Daily, FeedItem, Stats, Talk, Turn, Usage, Worker } from '../types'
+import type { ActLoop, Activity, Costs, Daily, FeedItem, Stats, Talk, ThinkKind, Turn, Usage, Worker } from '../types'
 import { ACT_CAP, ACT_LABEL, ACT_USE_EST, type ActCtx, type ActPart, type ActView, actDefs, actUse, actView, activeLoop, globalLoopOf, planActs } from './activities'
 import { ACTS, ACT_STRIPS, type ActEntry, type ActStrip } from './activity-data'
 import { CHAR_SET } from './char-data'
@@ -39,7 +39,10 @@ import {
 } from './events'
 import type { Box, Cell, Move, OfficeLayout, Pt } from './layout'
 import { ARRIVAL_WINDOW_MS, COFFEE_AFTER_MS, DESK_GEOM, LEAVE_MS, bossSpotFor, deskFrame, deskModuleBox, layoutOffice, pathLen, route, walkMs } from './layout'
-import { THINK_LABEL, activityLabel, clip, dayKey, effortLevel, effortWord, esc, splitEffort, fatigue, forecast, hash, istanbul, mascotFor, modelLabel, n1, pick } from './logic'
+import { adGoster, dil, t, tx } from './dil'
+import { gaugeRack } from './gauges'
+import { genelPencereler, kisaPencere, limitHucre, limitKisa, limitLabel, pilHucreleri, planSekli } from './kota'
+import { THINK_LABEL, activityLabel, agentCounts, clip, dayKey, effortLevel, effortWord, esc, splitEffort, fatigue, forecast, hash, istanbul, mascotFor, modelLabel, modelShortLabel, n1, pick } from './logic'
 import type { Sample } from './logic'
 import * as P from './props'
 import { spriteDefs } from './sprites'
@@ -101,7 +104,12 @@ const SCENE_CSS = `
 @keyframes yawn{0%,93.9%{opacity:0}94%,99.9%{opacity:1}100%{opacity:0}}
 @keyframes sweep{0%{transform:translateX(0)}100%{transform:translateX(var(--vx))}}
 @keyframes catin{0%{transform:translateX(var(--cx));opacity:0}10%{opacity:1}100%{transform:translateX(0);opacity:1}}
+@keyframes breathe{0%,100%{transform:scaleY(1)}50%{transform:scaleY(1.03)}}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
+@keyframes alert{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.6;transform:scale(.86)}}
+@keyframes jolt{0%,100%{transform:translateX(0)}20%{transform:translateX(-2.5px)}40%{transform:translateX(2.5px)}60%{transform:translateX(-1.5px)}80%{transform:translateX(1.5px)}}
 .still *{animation:none!important}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
 `
 
 /** The colour behind the office (its floor), for the pane's edge. */
@@ -127,6 +135,51 @@ export function phaseLock(svg: string, now: number): string {
   })
 }
 
+/** The most frames a second a smooth, endless animation of the office may draw. */
+export const MAX_FPS = 30
+
+/** How many segments (stops - 1) each keyframes rule of the style sheet runs through. */
+function segmentsOf(svg: string): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const m of svg.matchAll(/@keyframes ([\w-]+)\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {
+    const stops = new Set<number>()
+    for (const b of (m[2] as string).matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+      for (const s of (b[1] as string).split(',')) {
+        const w = s.trim()
+        stops.add(w === 'from' ? 0 : w === 'to' ? 100 : Number.parseFloat(w))
+      }
+    }
+    out.set(m[1] as string, Math.max(1, stops.size - 1))
+  }
+
+  return out
+}
+
+/**
+ * CSS gives an animation no frame rate of its own: an endless, smooth one redraws the picture at the screen's rate
+ * (60 to 144 Hz) for as long as the pane is open. Each such animation gets a stepped timing function of about
+ * `fps` steps a second of its own length (per keyframe segment), so the picture changes at most that often and the
+ * browser has nothing to redraw in between. The motion is the same at the eye's resolution; animations that are
+ * stepped already (the sprites' frames), one-off ones (they end by themselves) and any not in the style sheet stay.
+ */
+export function capFps(svg: string, fps = MAX_FPS): string {
+  const segs = segmentsOf(svg)
+
+  return svg.replace(/animation:([\w-]+) ([\d.]+)s (-?[\d.]+s )?([^;"]*?)infinite/g, (all: string, name: string, dur: string, delay: string | undefined, mid: string) => {
+    const k = segs.get(name)
+    const d = Number(dur)
+    if (k === undefined || !(d > 0) || mid.includes('steps(')) return all
+    const n = Math.min(120, Math.max(2, Math.round((fps * d) / k)))
+    const keep = mid.replace(/\b(?:ease-in-out|ease-in|ease-out|ease|linear)\s*/g, '')
+
+    return `animation:${name} ${dur}s ${delay ?? ''}${keep}steps(${n}) infinite`
+  })
+}
+
+/** The elements a picture holds (opening tags): what the browser builds and draws, whatever the picture's length. */
+export function svgNodes(svg: string): number {
+  return (svg.match(/<[a-zA-Z]/g) ?? []).length
+}
 export type SceneInput = {
   workers: readonly Worker[]
   usage: Usage
@@ -137,10 +190,14 @@ export type SceneInput = {
   stats?: Stats
   /** today's cost across chats: the scoreboard, the lit windows across the street */
   daily?: Daily
+  /** the cost panel's figures (today across every chat, this chat) */
+  costs?: Costs
   /** the latest events: the LED ticker */
   feed?: readonly FeedItem[]
   /** the auto compact %, marked on the water cooler */
   autoCompactAt?: number
+  /** that % is the engine's own (it compacts before the office would) */
+  autoCompactMotor?: boolean
   fiveFullAt?: number
   weekFullAt?: number
   /** orders, reports and messages between the desks: planes, calls, birds, envelopes */
@@ -213,8 +270,9 @@ type K = {
   bubbles: string[]
   /** the lasting desk bubbles' boxes (ou): a bubble that would cover one is left out (crowded small panes) */
   placed: Box[]
-  walkers: string[]
-  ghosts: string[]
+  /** #12: who walks (or stands away from its desk), with the lowest y its feet reach: drawn among the desks by y */
+  walkers: Array<{ y: number; svg: string }>
+  ghosts: Array<{ y: number; svg: string }>
   /** the idle worker that waves back when the boss waves at the team */
   waveBuddy?: string
   /** name plates asked for while drawing: placed last, clear of every other text (nameTag) */
@@ -266,13 +324,22 @@ function fallbackBoss(now: number): Worker {
   return { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: CLAUDE, seat: -1, activity: 'idle', bubble: '', detail: '', tools: 0, tokensOut: 0, since: now, joinedAt: now }
 }
 
-function limOf(usage: Usage, kind: string, now: number): P.Lim | undefined {
+/**
+ * One limit as the office draws it: its use, its reset, when it would fill at its pace (the office's own
+ * forecast of the readings it kept), its names. A window the readings do not name (the 5-hour one on
+ * Ultra) is undefined: nothing draws it.
+ */
+export function limOf(usage: Usage, kind: string, now: number): P.Lim | undefined {
   const l = usage.limits.find(x => x.kind === kind)
   if (!l) return undefined
-  const f = forecast(kind, l.pct, l.resetsAt, (usage.samples?.[kind] ?? []) as Sample[], now)
   const r = l.resetsAt ? Date.parse(l.resetsAt) : NaN
+  const f = forecast(kind, l.pct, l.resetsAt, (usage.samples?.[kind] ?? []) as Sample[], now)
 
   return {
+    kind,
+    label: limitLabel(kind),
+    key: limitKisa(kind),
+    cell: limitHucre(kind),
     pct: l.pct,
     resetsAt: Number.isFinite(r) ? r : undefined,
     fullAt: f.fullAt !== undefined ? Math.round(f.fullAt / 60_000) * 60_000 : undefined,
@@ -280,14 +347,16 @@ function limOf(usage: Usage, kind: string, now: number): P.Lim | undefined {
   }
 }
 
-/** When the 5-hour limit last crossed 80 or 90 % (the battery blinks, everyone yawns once). */
+/** When a window that binds every model (5-hour, week) last crossed 80 or 90 % (the battery blinks, everyone yawns once). */
 function crossedAt(usage: Usage, now: number): number | undefined {
-  const s = (usage.samples?.five_hour ?? []) as Sample[]
-  for (let i = s.length - 1; i > 0; i--) {
-    const [t, p] = s[i] as Sample
-    const q = (s[i - 1] as Sample)[1]
-    if (now - t > 15_000) break
-    if ((p >= 80 && q < 80) || (p >= 90 && q < 90)) return t
+  for (const lim of genelPencereler(planSekli(usage.limits))) {
+    const s = (usage.samples?.[lim.kind] ?? []) as Sample[]
+    for (let i = s.length - 1; i > 0; i--) {
+      const [at, p] = s[i] as Sample
+      const q = (s[i - 1] as Sample)[1]
+      if (now - at > 15_000) break
+      if ((p >= 80 && q < 80) || (p >= 90 && q < 90)) return at
+    }
   }
 
   return undefined
@@ -334,7 +403,8 @@ function screenOf(w: Worker, plan = w.plan): P.ScreenView {
     case 'answering':
       return { kind: 'answer', label: 'Cevap', steps, since: w.since }
     case 'delegating':
-      return { kind: 'ext', label: clip(w.bubble, 26), steps, since: w.since }
+      // (the boss handing out work: its screen says so, never the bare 'outside worker' fallback)
+      return { kind: 'ext', label: clip(w.bubble || 'Görevler', 26), steps, since: w.since }
     default:
       return { kind: 'tool', label: clip(w.tool ?? '', 20), steps, since: w.since }
   }
@@ -405,14 +475,14 @@ export function sceneParts(input: SceneInput, lite: boolean, squeeze = 0, cap: n
   let body = `<g shape-rendering="crispEdges">${architecture(k)}</g>`
   body += light(k)
   body += wall(k)
-  // the ticker over the boss's corner: a big boss's thought cloud or crown never covers the news
   body += bossCorner(k)
-  body += P.ticker(L.zones.ticker, tickerItems(k), k.c)
+  // the floor: desks and walkers together, the farther (smaller y) first (#12)
   body += floor(k)
-  body += k.ghosts.join('')
-  body += k.walkers.join('') + k.sc.walkers
+  body += k.sc.walkers
   body += life(k)
   body += k.sc.layer
+  // 2.1: the live ticker across the pane's foot
+  body += P.ticker(L.zones.ticker, tickerItems(k), k.c)
   body += (squeeze >= 1 ? k.bubbles.filter(Boolean).slice(0, 8) : k.bubbles).join('')
   // the name plates last: every other text is known by now, so none is laid over one
   if (k.tags.length) {
@@ -421,7 +491,7 @@ export function sceneParts(input: SceneInput, lite: boolean, squeeze = 0, cap: n
   }
 
   const busy = team.filter(w => w.endedAt === undefined && w.activity !== 'leaving').length
-  const alt = `Patron: ${stateLabel(k, boss)}. ${team.length === 0 ? 'Ekip yok.' : `${team.length} çalışan, ${busy} aktif.`}`
+  const alt = `${t('Patron: {s}.', { s: stateLabel(k, boss) })} ${team.length === 0 ? t('Ekip yok.') : t('{n} çalışan, {b} aktif.', { n: team.length, b: busy })}`
 
   return { body, defs: defsOf(k) + P.deskDefs(k.c), acts: actDefs(k.allowed), dropped: droppedActs(k), alt }
 }
@@ -429,7 +499,17 @@ export function sceneParts(input: SceneInput, lite: boolean, squeeze = 0, cap: n
 // ——— activities (0.9): what each one is doing, as props and body motion ————————————————
 
 /** The 5-hour limit is spent: the boss naps (activities.ts §3.5-17). */
-const limitFull = (usage: Usage): boolean => (usage.limits.find(l => l.kind === 'five_hour')?.pct ?? 0) >= 100
+const limitFull = (usage: Usage): boolean => genelPencereler(planSekli(usage.limits)).some(l => l.pct >= 100)
+
+/**
+ * The fullest window that binds every model (5-hour, week), for the "running low" sign at the desks. A
+ * per-model counter (Weekly · Fable) or the spend cap never moves the office: only its own battery shows it.
+ */
+export const genelLimitPct = (usage: Pick<Usage, 'limits'>): number | undefined => {
+  const g = genelPencereler(planSekli(usage.limits))
+
+  return g.length ? Math.max(...g.map(l => l.pct)) : undefined
+}
 
 /** A critic at work (a reviewer's title, or its duty read off its behaviour): the boss referees. */
 const isCritic = (w: Worker): boolean => w.duty === 'critic' || /Denetçi|Kontrolcü/i.test(w.title ?? w.name)
@@ -442,7 +522,7 @@ function actViews(k: K): Map<string, ActView> {
     now,
     fat: k.fat,
     ctxPct: input.usage.ctxPct,
-    limitPct: input.usage.limits.length ? Math.max(...input.usage.limits.map(l => l.pct)) : undefined,
+    limitPct: genelLimitPct(input.usage),
     limitFull: limitFull(input.usage),
     teamBusy: busyTeam.length,
     criticBusy: busyTeam.some(isCritic),
@@ -745,6 +825,9 @@ function framed(k: K, cell: Box, draw: (b: Box, c: P.DrawCtx) => string): string
 
 const rect = (b: Box, attrs: string): string => `<rect x="${n1(b.x)}" y="${n1(b.y)}" width="${n1(b.w)}" height="${n1(b.h)}" ${attrs}/>`
 
+/** The lowest point (largest y) a walk's feet reach: where it is drawn among the desks (#12). */
+const maxY = (pts: readonly Pt[]): number => pts.reduce((m, p) => Math.max(m, p[1]), -Infinity)
+
 /** Walls, carpets, the glass partition, the floor and the corridor: the house itself. */
 function architecture(k: K): string {
   const { L, pal } = k
@@ -794,7 +877,7 @@ function light(k: K): string {
   let out = ''
   if (h >= 7 && h < 20) {
     const fill = h >= 17 ? 'url(#o-dusk)' : 'url(#o-sun)'
-    const top = z.ticker.y + z.ticker.h
+    const top = z.wall.y + z.wall.h
     const depth = Math.min(160, (L.topo === 'S' ? z.floor.h : z.boss.h + z.floor.h) * 0.45)
     for (const id of ['window0', 'window1', 'window2', 'window3'] as const) {
       const b = L.objects[id]
@@ -902,14 +985,13 @@ function mascotErrorAccent(k: K, kind: CharKind, at: Pt, size: number, hasFault:
 function wall(k: K): string {
   const { L, input, now, c } = k
   const o = L.objects
-  const five = limOf(input.usage, 'five_hour', now)
-  const week = limOf(input.usage, 'seven_day', now)
   const turn = input.turn
   const lockId = k.globalLoop?.id
   let out = ''
   if (o.sign) out += P.wallSign(o.sign, { model: modelLabel(turn.model ?? k.boss.model, k.boss.via), effort: effortWord(turn.effort), active: turn.active }, c)
-  if (o.clock) out += P.wallClock(o.clock, { five, week, withCalendar: !o.calendar, resetAt: lockId === 'kota-oturum' ? k.globalLoop?.resetAt : undefined }, c)
-  if (o.calendar) out += P.wallCalendar(o.calendar, { week, flip: lockId === 'kota-haftalik' }, c)
+  // 2.1: the wall clock tells the time only (the allowance's window is the pace ring on the gauge rack)
+  if (o.clock) out += P.wallClock(o.clock, { withCalendar: false, resetAt: lockId === 'kota-oturum' || lockId === 'kota-haftalik' ? k.globalLoop?.resetAt : undefined }, c)
+  if (o.gauges && L.gaugeMode !== 'cabinet') out += gauges(k, o.gauges)
   const today = input.daily && input.daily.day === dayKey(now) ? input.daily : undefined
   const lights = today?.sessions ?? 0
   let first = true
@@ -926,14 +1008,18 @@ function wall(k: K): string {
     const hours = stepped / 3_600_000
     const usd = input.usage.usd
     const tools = stats ? Object.values(stats.tools).reduce((s, n) => s + n, 0) : 0
+    const by = stats?.tools ?? {}
+    const sum = (...names: string[]) => names.reduce((s, x) => s + (by[x] ?? 0), 0)
     out += P.scoreboard(o.scoreboard, {
+      // #14: a read is a Read call (the same file twice counts twice), named so: 'OKUMA', not 'dosya'
+      counts: { read: sum('Read', 'NotebookRead'), search: sum('Grep', 'Glob', 'ToolSearch'), writes: sum('Edit', 'Write', 'MultiEdit', 'NotebookEdit'), runs: sum('Bash', 'PowerShell', 'Monitor'), web: webCount(by), done: stats?.done ?? 0 },
       turns: turn.turns,
       tools,
       active: k.team.filter(w => w.endedAt === undefined && w.activity !== 'leaving').length,
       total: k.team.filter(w => w.activity !== 'leaving').length,
       outTokens: stats?.outTokens ?? 0,
-      usdToday: today ? today.usd : usd,
-      usdChat: usd,
+      usdToday: input.costs?.today.usd ?? (today ? today.usd : usd),
+      usdChat: input.costs?.chat.usd ?? usd,
       perHour: usd !== undefined && hours >= 0.25 ? Math.round((usd / hours) * 10) / 10 : undefined,
       chats: today?.sessions,
       sessionMs: stepped,
@@ -972,53 +1058,119 @@ function tickerItems(k: K): P.TickerItem[] {
 
 // ——— the boss's corner ————————————————————————————————————————
 
+/** The live subagent count in words, the longest form first (the desk takes the first that fits). */
+export function agentCounter(team: readonly Worker[]): string[] {
+  const c = agentCounts(team)
+  const label = tx('ALT AJAN', 'SUBAGENTS')
+  const long = `${label} ${c.total} · Claude ${c.claude} · Codex ${c.codex} · Antigravity ${c.agy}`
+  const mid = `${label} ${c.total} · Cl ${c.claude} · Cx ${c.codex} · Ag ${c.agy}`
+
+  return [long, mid, `${label} ${c.total}`]
+}
+
+/**
+ * 2.1: the gauge rack: the context (the water cooler), what is left of each of the plan's windows (a
+ * battery each, at most two) and the pace ring of the window that binds every model. Every number has
+ * its label under it; the allowance is always what is LEFT.
+ */
+function gauges(k: K, box: Box): string {
+  const { input, now, boss, team } = k
+  const plan = planSekli(input.usage.limits)
+  const cells = pilHucreleri(plan)
+    .map(l => limOf(input.usage, l.kind, now))
+    .filter((l): l is P.Lim => l !== undefined)
+  const short = kisaPencere({ ...plan, subs: [] })
+  const ring = short ? limOf(input.usage, short.kind, now) : cells[0]
+  const compacting = boss.activity === 'compacting' || activeLoop(boss.act, now)?.id === 'sikistirma'
+  const lockId = k.globalLoop?.id
+
+  return gaugeRack(
+    box,
+    k.L.gaugeMode,
+    {
+      ctx: {
+        pct: input.usage.ctxPct === undefined ? undefined : Math.max(0, Math.min(100, input.usage.ctxPct)),
+        tokens: input.usage.ctxTokens,
+        window: input.usage.ctxWindow,
+        autoAt: input.autoCompactAt,
+        autoMotor: input.autoCompactMotor,
+        history: (input.usage.history ?? []).slice(-6),
+        drainAt: compacting && k.live ? vStart(boss.since) : undefined,
+        overflow: [boss, ...team].some(w => activeLoop(w.act, now)?.id === 'baglam-asildi'),
+      },
+      cells,
+      ring,
+      locked: lockId === 'kota-oturum' || lockId === 'kota-haftalik',
+      flashAt: k.live ? crossedAt(input.usage, now) : undefined,
+    },
+    k.c,
+  )
+}
+
+/** The whiteboard's title: what the boss is at (its thought's kind, the plan), in the pane's language. */
+function boardTitle(k: K): string {
+  const { boss, input } = k
+  const think = boss.think ?? 'general'
+  if (boss.activity === 'planning') return t('PLAN')
+  if (boss.activity === 'thinking') return THINK_LABEL[think].toLocaleUpperCase(dil() === 'en' ? 'en-US' : 'tr-TR')
+
+  return input.turn.active ? t('ÇALIŞIYOR') : t('GÖREV PANOSU')
+}
+
+/** The whiteboard title's short form, for a narrow board: one word that still says the same thing. */
+const BOARD_SHORT: Readonly<Record<ThinkKind | 'plan-board' | 'work' | 'board', string>> = {
+  plan: 'PLAN',
+  debug: 'HATA AVI',
+  research: 'ARAŞTIRMA',
+  design: 'TASARIM',
+  decide: 'KARAR',
+  code: 'KOD',
+  math: 'HESAP',
+  general: 'DÜŞÜNCE',
+  'plan-board': 'PLAN',
+  work: 'İŞTE',
+  board: 'GÖREV',
+}
+
+function boardShort(k: K): string {
+  const { boss, input } = k
+  if (boss.activity === 'planning') return t(BOARD_SHORT['plan-board'])
+  if (boss.activity === 'thinking') return t(BOARD_SHORT[boss.think ?? 'general'])
+
+  return t(input.turn.active ? BOARD_SHORT.work : BOARD_SHORT.board)
+}
+
 function bossCorner(k: K): string {
   const { L, input, now, c, boss, team } = k
   const o = L.objects
   const turn = input.turn
   const stats = input.stats
-  const tools = stats?.tools ?? {}
-  const sum = (...names: string[]) => names.reduce((s, n) => s + (tools[n] ?? 0), 0)
-  const five = limOf(input.usage, 'five_hour', now)
-  const week = limOf(input.usage, 'seven_day', now)
   const thinking = boss.activity === 'thinking' || boss.activity === 'planning'
   let out = ''
   if (o.whiteboard) {
-    const think = boss.think ?? 'general'
-    const title = boss.activity === 'planning' ? 'PLAN' : boss.activity === 'thinking' ? THINK_LABEL[think].toLocaleUpperCase('tr-TR') : turn.active ? 'ÇALIŞIYOR' : 'GÖREV PANOSU'
-    out += P.whiteboard(o.whiteboard, {
-      title,
-      prompt: clip(turn.prompt || 'Yeni iş bekleniyor', 80),
-      thought: (boss.detail || activityLabel(boss)).replace(/\s+/g, ' ').trim().slice(0, 140),
-      think,
-      steps: turn.active ? turn.steps : 0,
-      active: thinking || turn.active,
-      plan: turn.plan,
-      noteAt: k.live ? turn.startedAt : undefined,
-      retries: activeLoop(boss.act, now)?.tries,
-    }, c)
+    out += P.whiteboard(
+      o.whiteboard,
+      {
+        title: boardTitle(k),
+        short: boardShort(k),
+        prompt: clip(turn.prompt || t('Yeni iş bekleniyor'), 80),
+        thought: (boss.detail || activityLabel(boss)).replace(/\s+/g, ' ').trim().slice(0, 140),
+        think: boss.think ?? 'general',
+        steps: turn.active ? turn.steps : 0,
+        active: thinking || turn.active,
+        plan: turn.plan,
+        noteAt: k.live ? turn.startedAt : undefined,
+        retries: activeLoop(boss.act, now)?.tries,
+      },
+      c,
+    )
   }
   const compacting = boss.activity === 'compacting' || activeLoop(boss.act, now)?.id === 'sikistirma'
-  const lockId = k.globalLoop?.id
-  const ctxOverflow = [boss, ...team].some(w => activeLoop(w.act, now)?.id === 'baglam-asildi')
-  if (o.cooler) {
-    out += P.waterCooler(o.cooler, {
-      pct: Math.max(0, Math.min(100, input.usage.ctxPct ?? 0)),
-      tokens: input.usage.ctxTokens,
-      window: input.usage.ctxWindow,
-      autoAt: input.autoCompactAt,
-      history: (input.usage.history ?? []).slice(-6),
-      drainAt: compacting && k.live ? vStart(boss.since) : undefined,
-      overflow: ctxOverflow,
-    }, c)
-  }
-  if (o.battery) out += P.battery(o.battery, { five, week, flashAt: k.live ? crossedAt(input.usage, now) : undefined, emptyAlert: lockId === 'kota-oturum' || lockId === 'kota-haftalik' }, c)
+  if (o.gauges && L.gaugeMode === 'cabinet') out += gauges(k, o.gauges)
   if (o.shredder) out += P.shredder(o.shredder, { compacting, autoOn: input.autoCompactAt !== undefined, autoAt: input.autoCompactAt ?? 75, since: compacting ? boss.since : undefined }, c)
-  if (o.bookshelf) out += P.bookshelf(o.bookshelf, { read: sum('Read') }, c)
-  if (o.archive) out += P.archive(o.archive, { writes: sum('Edit', 'Write', 'MultiEdit', 'NotebookEdit'), openAt: k.live ? lastWriteAt(k) : undefined }, c)
-  if (o.rack) out += P.serverRack(o.rack, { runs: sum('Bash', 'PowerShell', 'Monitor'), running: [boss, ...team].some(w => w.activity === 'running') }, c)
-  if (o.globe) out += P.globe(o.globe, { web: webCount(tools), active: [boss, ...team].some(w => w.activity === 'web') }, c)
-  if (o.plant) out += P.plant(o.plant, { turns: turn.turns }, c)
+  // plain furniture (2.1): no numbers on them
+  if (o.bookshelf) out += P.bookshelf(o.bookshelf, { read: 0, decor: true }, c)
+  if (o.plant) out += P.plant(o.plant, { turns: 0, decor: true }, c)
   if (o.printer) out += P.printer(o.printer, { reports: stats?.reports ?? 0, printAt: k.live ? k.sc.printAt : undefined }, c)
 
   // the desk, the boss in its chair (or at the board, at the shredder), the desk's front
@@ -1034,6 +1186,7 @@ function bossCorner(k: K): string {
     ringing: boss.activity === 'waiting' || activeLoop(boss.act, now)?.id === 'izin-bekle',
     reports,
     mug: true,
+    counter: agentCounter(team),
   }
   // the desk first (its plate is known to the boss's bubble), drawn around the figure
   const back = P.bossDeskBack(desk, data, c)
@@ -1041,6 +1194,13 @@ function bossCorner(k: K): string {
   const fig = bossFigure(k)
   // on the throne: the desk's back, the props behind, the boss, the desk's front, the props on the desk top
   out += back + fig.seated + front + fig.onDesk + fig.standing
+  // 2.1: the boss minds the allowance: under 20 % left of a window that binds every model, an amber
+  // sign over its head (red under 10 %); a spent one is the office-wide lock (its own scene)
+  const left = genelPencereler(planSekli(input.usage.limits)).map(l => 100 - l.pct)
+  const low = left.length ? Math.min(...left) : undefined
+  if (low !== undefined && low < 20 && low > 0 && !k.globalLoop && bossSpot(boss) === 'throne' && !(input.moves?.get('boss') && now < (input.moves.get('boss') as Move).at + (input.moves.get('boss') as Move).dur)) {
+    out += alertMark(k, bossPoint(k, 'throne'), charBox(k.bossKind, L.bossSize), low < 10 ? '#EF4444' : '#F59E0B')
+  }
 
   return out
 }
@@ -1170,7 +1330,7 @@ function bossFigure(k: K): { seated: string; onDesk: string; standing: string } 
     const first = move.pts[0] as Pt
     const last = move.pts[move.pts.length - 1] as Pt
     const pts = sat[1] !== throne[1] ? [...(near(first) ? [sat] : []), ...move.pts, ...(near(last) && move.pts.length > 1 ? [sat] : [])] : move.pts
-    k.walkers.push(walker({ kind, size, pts, t0: move.at, dur: move.dur, holdFrom: now, stay: 0, speed: k.speed, tired: k.fat, shadow: !k.lite }))
+    k.walkers.push({ y: maxY(pts), svg: walker({ kind, size, pts, t0: move.at, dur: move.dur, holdFrom: now, stay: 0, speed: k.speed, tired: k.fat, shadow: !k.lite }) })
   }
 
   if (act0 === 'idle') {
@@ -1263,7 +1423,7 @@ function bossFigure(k: K): { seated: string; onDesk: string; standing: string } 
       if (m.kind === 'cheer') {
         overrides.push([a, a + 2600, fig('done', { play: 'once', delay: n2(-(now - m.at) / 1000) })])
         k.bubbles.push(during(a, a + 6000, `<g>${confetti(at[0], at[1] - cb.bodyH, now - m.at, k.L.bossSize / 56)}</g>`))
-        words = except(a, a + 6000, words) + during(a, a + 6000, bubbleAt(at, pick(CHEERS, m.who).replace('{n}', m.who), 'royal', 'say'))
+        words = except(a, a + 6000, words) + during(a, a + 6000, bubbleAt(at, t(pick(CHEERS, m.who), { n: adGoster(m.who) }), 'royal', 'say'))
       } else {
         overrides.push([a, a + 2200, fig('fail', { play: 'once', delay: n2(-(now - m.at) / 1000) })])
         k.bubbles.push(during(a, a + 4000, drip(k, at, cb.bodyH)))
@@ -1290,7 +1450,7 @@ function bossFigure(k: K): { seated: string; onDesk: string; standing: string } 
     front = after(arrive - now, front)
   }
   k.bubbles.push(words)
-  const tip = k.lite ? '' : `<title>${esc(`Patron${bossNote(k)} — ${stateLabel(k, boss)}`)}</title>`
+  const tip = k.lite ? '' : `<title>${esc(`${adGoster('Patron')}${bossNote(k)} — ${stateLabel(k, boss)}`)}</title>`
   const svg = `<g>${tip}${back}${base}</g>`
 
   return spot === 'throne' ? { seated: svg, onDesk: front, standing: '' } : { seated: '', onDesk: '', standing: svg + front }
@@ -1300,7 +1460,7 @@ function bossNote(k: K): string {
   const model = k.boss.model ?? k.input.turn.model
   const effort = k.boss.effort ?? k.input.turn.effort
   const word = effortWord(effort)
-  const parts = [model ? modelLabel(model, k.boss.via) : '', word ? `${word} efor` : ''].filter(Boolean)
+  const parts = [model ? modelLabel(model, k.boss.via) : '', word ? t('{e} efor', { e: word }) : ''].filter(Boolean)
 
   return parts.length ? ` (${parts.join(' · ')})` : ''
 }
@@ -1313,7 +1473,7 @@ function paperHead(k: K, cx: number, top: number, s: number): string {
   const fs = Math.max(3.6 * s, P.MIN_PX / k.L.s)
   if (P.textWidth('AI GAZETESİ', fs) > 34 * s) return ''
 
-  return `<text x="${n1(cx)}" y="${n1(top + Math.max(4.4 * s, fs * 0.9))}" text-anchor="middle" class="s" font-size="${n2(fs)}" fill="#141413">AI GAZETESİ</text>`
+  return `<text x="${n1(cx)}" y="${n1(top + Math.max(4.4 * s, fs * 0.9))}" text-anchor="middle" class="s" font-size="${n2(fs)}" fill="#141413">${esc('AI GAZETESİ')}</text>`
 }
 
 function zz(k: K, at: Pt, bodyH: number): string {
@@ -1452,6 +1612,9 @@ function floor(k: K): string {
   const free = (cell: Cell) => framed(k, cell.box, (b, fc) => P.freeDesk(b, L.variant, fc, cell.i === firstFree ? nextNum : undefined))
   // every seated desk's title and plate share one type size and one rule (props.deskGroup)
   P.deskGroup(team.filter(w => L.seats.has(w.id)).map(w => deskData(k, w)))
+  // #12: every piece of the floor with the y its feet stand on; drawn farthest first, so one who walks
+  // behind a row of desks is hidden by it and one in front of it covers it
+  const items: Array<{ y: number; svg: string }> = []
   let out = ''
   let deskIndex = 0
   for (const cell of cells) {
@@ -1477,7 +1640,7 @@ function floor(k: K): string {
       const d = relayout.at + 60 * deskIndex++ - now
       svg = `<g class="fbb" style="animation:pop .4s ${n2(d / 1000)}s ease-out both">${svg}</g>`
     }
-    out += svg
+    items.push({ y: cell.lane, svg })
   }
   // the old grid's desks fold away
   if (relayout && !k.lite) {
@@ -1487,11 +1650,11 @@ function floor(k: K): string {
       out += `<g class="fbb" style="animation:fold 1.2s ${n2((relayout.at - now) / 1000)}s 1 both">${framed(k, b, (fb, fc) => P.freeDesk(fb, L.variant, fc))}</g>`
     }
   }
-  // the door last: walkers go in front of it, the plate stays readable
+  // the door: walkers that reach it go in front of it, the plate stays readable
   const leaving = team.filter(w => w.activity === 'leaving')
   for (const w of leaving) leaver(k, w, coffeeSpot(k, w.n % 5))
   if (k.live) k.doorAt.push(...k.sc.doorAt)
-  out += P.door(L.doorBox, {
+  const door = P.door(L.doorBox, {
     inside: team.filter(w => L.seats.has(w.id) && w.endedAt === undefined).length,
     total: team.filter(w => w.activity !== 'leaving').length,
     hidden: L.hidden,
@@ -1500,6 +1663,11 @@ function floor(k: K): string {
     locked: k.globalLoop?.id === 'giris-gerek' ? 'auth' : k.globalLoop?.id === 'kota-haftalik' || k.globalLoop?.id === 'hesap-kilit' ? 'week' : undefined,
     overloaded: [k.boss, ...team].some(w => activeLoop(w.act, now)?.id === 'asiri-yuk-529'),
   }, c)
+  items.push({ y: L.door[1] - 0.5, svg: door })
+  // (a stable sort: at the same y the desk first, then the ghosts and the walkers in the order they came)
+  const all = [...items, ...k.ghosts, ...k.walkers].map((it, i) => ({ ...it, i }))
+  all.sort((a, b) => a.y - b.y || a.i - b.i)
+  for (const it of all) out += it.svg
 
   return out
 }
@@ -1516,7 +1684,7 @@ function coffeeSpot(k: K, slot: number): Pt {
 /** A small name plate over a figure away from its desk (who is at the coffee, on the sofa, wandering): feet at `at`. */
 function nameTag(k: K, w: Worker, at: Pt, bodyH: number, path?: readonly Pt[]): string {
   if (k.lite) return ''
-  k.tags.push({ name: w.name, color: w.color, at, bodyH, path })
+  k.tags.push({ name: adGoster(w.name), color: w.color, at, bodyH, path })
 
   // a mark the plate replaces once the rest of the office is drawn (placeTag)
   return `<!--nt${k.tags.length - 1}-->`
@@ -1561,6 +1729,20 @@ function sofaSpot(k: K, slot: number): Pt {
   return P.loungeSeats(cell.box, 3)[Math.max(0, Math.min(2, slot))] ?? k.L.coffee
 }
 
+/**
+ * 2.1: the platform a desk's card names by its badge (the mascot is the platform's too): the platform it
+ * runs on first, then what Cetvel says; a Claude subagent has none.
+ */
+export function badgeOf(w: Pick<Worker, 'via' | 'platform'>): P.PlatformBadge | undefined {
+  if (w.via === 'agy') return 'agy'
+  if (w.via === 'gpt') return 'codex'
+  if (w.platform === 'antigravity') return 'agy'
+  if (w.platform === 'codex') return 'codex'
+  if (w.platform === 'claude_dis') return 'session'
+
+  return undefined
+}
+
 /** The personal layer of a desk (screen, card, panel…) and what it shows. */
 function deskData(k: K, w: Worker, more: { bootAt?: number; packAt?: number } = {}): P.DeskData {
   // the effort as said, else as the model id ends ('gemini-3.8-flash-high', agy)
@@ -1576,13 +1758,14 @@ function deskData(k: K, w: Worker, more: { bootAt?: number; packAt?: number } = 
 
   return {
     num: w.n + 1,
-    // the desk's name is its title ('Yazılımcı 2', logic numberedName); the card's chip carries its number
-    card: w.name,
+    // the desk's name is its title ('Yazılımcı 2', logic numberedName), in the pane's language ('Developer 2')
+    card: adGoster(w.name),
     color: w.color,
     external: w.kind === 'external',
-    badge: w.via === 'agy' ? w.via : undefined,
+    badge: badgeOf(w),
     duty: w.duty,
     model: modelLabel(w.model, w.via),
+    modelShort: modelShortLabel(w.model, w.via),
     effort: effortLevel(effort),
     effortText: effortWord(effort),
     // the plate says what it is doing ('Kod yazıyor', 'Dedektif avında'), else its state
@@ -1623,9 +1806,10 @@ function deskPhases(k: K, w: Worker, fig: (state: CharState, o?: CharOpts) => st
   switch (w.activity) {
     case 'idle': {
       if (k.lite || !k.motion) return [{ at: -Infinity, svg: fig('idle', loop) }]
-      // now and then a look to the left (only idle turns its head)
+      // now and then a look to the left (only idle turns its head), and a slow breath (2.1)
       const look = n2(-(hash(`${w.id}~look`) % 20))
-      return [{ at: -Infinity, svg: `<g style="animation:lkx 20s ${look}s infinite">${fig('idle', loop)}</g><g style="opacity:0;animation:lk 20s ${look}s infinite">${fig('idle', { ...loop, left: true })}</g>` }]
+      const breath = n2(-(hash(`${w.id}~breath`) % 440) / 100)
+      return [{ at: -Infinity, svg: `<g class="fbb" style="animation:breathe 4.4s ${breath}s ease-in-out infinite"><g style="animation:lkx 20s ${look}s infinite">${fig('idle', loop)}</g><g style="opacity:0;animation:lk 20s ${look}s infinite">${fig('idle', { ...loop, left: true })}</g></g>` }]
     }
     case 'thinking':
     case 'planning':
@@ -1691,8 +1875,13 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
 
     return Math.max(cell.box.y + 1, act?.headTop !== undefined && where === sit ? Math.min(y, act.headTop - bubbleH(k.fs) - 2) : y)
   }
+  // a desk's bubble keeps inside its own cell (a narrow crowded pane: it never covers the next desk); its
+  // words shorten to the cell ('Onay bekl…'), and where not even a few letters fit it is left out (the
+  // monitor and the card still tell it)
+  const bubbleMaxW = Math.max(4, cell.box.w - 4)
+  const bubbleFits = (text: string, shape: Shape) => text === '…' || Math.floor((bubbleMaxW - (shape === 'think' ? 16 : shape === 'mail' ? 22 : 12) * (k.fs / 8.2)) / (k.fs * 0.555)) >= Math.min(5, [...text].length)
   const say = (text: string, tone: Tone = 'light', shape: Shape = 'say', where: Pt = sit) =>
-    bubble(text, where[0], bubbleY(where), Math.max(cell.box.w - 4, k.fs * 12), where[0], 2, L.SW - 2, tone, shape, k.fs)
+    bubbleFits(t(text), shape) ? bubble(text, where[0], bubbleY(where), bubbleMaxW, where[0], cell.box.x + 2, cell.box.x + cell.box.w - 2, tone, shape, k.fs) : ''
 
   // —— the arrival: in through the door, along the aisles to the desk, a wave, a hello ——
   const arrStart = vStart(w.joinedAt)
@@ -1704,7 +1893,7 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
   const arriving = live && now < arrEnd + 2500
   if (arriving && inWalk) {
     if (now < arrEnd) {
-      k.walkers.push(walker({ kind, size, pts: standing(inWalk.pts), t0: inWalk.t0, dur: inWalk.dur, holdFrom: inWalk.turned ? now : arrStart, stay: 0, speed: k.speed, tired: k.fat, shadow: !k.lite }))
+      k.walkers.push({ y: maxY(inWalk.pts), svg: walker({ kind, size, pts: standing(inWalk.pts), t0: inWalk.t0, dur: inWalk.dur, holdFrom: inWalk.turned ? now : arrStart, stay: 0, speed: k.speed, tired: k.fat, shadow: !k.lite }) })
       if (!inWalk.turned) k.doorAt.push(arrStart)
       seatedFrom = arrEnd
       bootAt = arrEnd
@@ -1721,7 +1910,7 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
       // a visit to the boss's desk walked it back to this desk already (the tracker did not see it go)
       seatedFrom = home.end
     } else {
-      k.walkers.push(walker({ kind, size, pts: standing(standing(move.pts, seat), move.pts[0] as Pt), t0: move.at, dur: move.dur, holdFrom: now, stay: 0, speed: k.speed, tired: k.fat, shadow: !k.lite }))
+      k.walkers.push({ y: maxY(move.pts), svg: walker({ kind, size, pts: standing(standing(move.pts, seat), move.pts[0] as Pt), t0: move.at, dur: move.dur, holdFrom: now, stay: 0, speed: k.speed, tired: k.fat, shadow: !k.lite }) })
       seatedFrom = move.at + move.dur
       if (live) {
         if (SEEN_MOVES.size > 100) for (const [id, m] of SEEN_MOVES) if (m.t0 + m.dur < now - 60_000) SEEN_MOVES.delete(id)
@@ -1738,9 +1927,11 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
   // —— out of the chair: coffee after a finished job, the sofa or a wander while it waits ——
   let away = ''
   let awayTrack = ''
+  let awayY = seat[1]
   if (slots.coffee >= 0 && w.endedAt !== undefined && k.motion) {
     const plan: Plan = { t0: vStart(w.endedAt) + COFFEE_AFTER, pts: route(L, seat, coffeeSpot(k, slots.coffee)), dur: 0 }
     plan.dur = walkMs(pathLen(plan.pts), k.speed)
+    awayY = maxY(plan.pts)
     if (k.settled) {
       away = fig('idle', {}, coffeeSpot(k, slots.coffee)) + nameTag(k, w, coffeeSpot(k, slots.coffee), cb.bodyH)
       seatedUntil = -Infinity
@@ -1754,6 +1945,7 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
     const spot = sofaSpot(k, slots.sofa)
     const plan: Plan = { t0: vStart(w.idleSince) + 1500, pts: route(L, seat, spot), dur: 0 }
     plan.dur = walkMs(pathLen(plan.pts), k.speed)
+    awayY = maxY(plan.pts)
     if (k.settled) {
       away = fig('idle', {}, spot) + nameTag(k, w, spot, cb.bodyH)
       seatedUntil = -Infinity
@@ -1778,8 +1970,9 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
     const lp = loopWalker(kind, size, standing(way), w.idleSince, WANDER_MS, { speed: k.speed, tired: k.fat, tag: nameTag(k, w, seat, cb.bodyH, way) })
     away = lp.walker
     awayTrack = lp.away
+    awayY = maxY(way)
   }
-  if (away) k.walkers.push(away)
+  if (away) k.walkers.push({ y: awayY, svg: away })
 
   // —— the seated figure: its state, the talks' cues, its gates ——
   const wLoop = activeLoop(w.act, now)
@@ -1787,6 +1980,12 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
   const loopOrFail = Boolean(wLoop && !CALM_LOOPS.has(wLoop.id)) || w.activity === 'failed' || Boolean(wEv && FAULT_EVS.has(wEv.id))
   let seated = act?.main ? act.main.wrap(fig(act.main.state, { ...staggered(w), cropTop: act.main.crop })) : timeline(k, deskPhases(k, w, fig))
   seated += mascotErrorAccent(k, kind, sit, size, loopOrFail, Boolean(k.globalLoop))
+  // 2.1: an error jolts the figure once and leaves a red '!' over its head while it lasts
+  if (loopOrFail && !k.globalLoop) {
+    const at = vStart(wLoop?.at ?? w.since)
+    if (live && now - at < 1200) seated = `<g style="animation:jolt .45s ${n2(-(now - at) / 1000)}s 2">${seated}</g>`
+    seated += alertMark(k, sit, cb, '#EF4444')
+  }
   if (act?.ev) {
     const evFig = act.ev.wrap(fig(act.ev.state, staggered(w)))
     seated = live ? except(act.ev.a, act.ev.b, seated) + during(act.ev.a, act.ev.b, evFig) : evFig
@@ -1869,8 +2068,8 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
   const atDesk = seatedUntil === undefined && !awayTrack
   // where the bubble would sit: one that covers a lasting bubble already drawn is left out (the monitor
   // and the card still tell it)
-  const bw = Math.min(Math.max(cell.box.w - 4, k.fs * 12), text.length * k.fs * 0.555 + (16 * k.fs) / 8.2)
-  const spot: Box = { x: Math.max(2, Math.min(L.SW - 2 - bw, sit[0] - bw / 2)), y: bubbleY(sit), w: bw, h: bubbleH(k.fs) }
+  const bw = Math.min(bubbleMaxW, text.length * k.fs * 0.555 + (16 * k.fs) / 8.2)
+  const spot: Box = { x: Math.max(cell.box.x + 2, Math.min(cell.box.x + cell.box.w - 2 - bw, sit[0] - bw / 2)), y: bubbleY(sit), w: bw, h: bubbleH(k.fs) }
   const crowded = k.placed.some(o => spot.x < o.x + o.w + 1 && o.x < spot.x + spot.w + 1 && spot.y < o.y + o.h + 1 && o.y < spot.y + spot.h + 1)
   if (text && atDesk && !crowded) {
     if (lasting) k.placed.push(spot)
@@ -1906,6 +2105,17 @@ function deskWorker(k: K, w: Worker, cell: Cell, slots: { coffee: number; sofa: 
   return `<g>${tip}${full}</g>`
 }
 
+/** 2.1: a small sign over a figure's head (an error, a low allowance): a coloured tag with a '!', breathing slowly. */
+function alertMark(k: K, at: Pt, cb: { bodyH: number; right: number; ax: number }, color: string): string {
+  if (k.lite) return ''
+  const u = Math.max(5, Math.min(11, cb.bodyH * 0.24))
+  const x = at[0] + Math.max(u * 0.6, (cb.right - cb.ax) * 0.55)
+  const y = at[1] - cb.bodyH - u * 0.4
+  const anim = k.motion ? ' style="animation:alert 1.8s infinite"' : ''
+
+  return `<g class="fb"${anim}><rect x="${n1(x - u / 2)}" y="${n1(y - u)}" width="${n1(u)}" height="${n1(u * 1.15)}" rx="${n1(u * 0.22)}" fill="${color}" stroke="#1A1715" stroke-width="${n2(Math.max(0.5, u * 0.08))}"/><path d="M${n1(x)} ${n1(y - u * 0.78)}v${n1(u * 0.5)}M${n1(x)} ${n1(y - u * 0.04)}v${n1(u * 0.01)}" stroke="#fff" stroke-width="${n2(u * 0.18)}" stroke-linecap="round"/></g>`
+}
+
 /** The light a monitor gives when it is switched on (at `at`, wall clock). */
 function bootFlash(k: K, cell: Cell, at: number): string {
   if (k.lite) return ''
@@ -1921,7 +2131,7 @@ function bootFlash(k: K, cell: Cell, at: number): string {
 function deskTip(w: Worker, state: string = activityLabel(w)): string {
   const effort = effortWord(w.effort)
 
-  return `${w.name} — ${state}${w.model ? ` · ${modelLabel(w.model, w.via)}` : ''}${effort ? ` · ${effort} efor` : ''}`
+  return `${adGoster(w.name)} — ${state}${w.model ? ` · ${modelLabel(w.model, w.via)}` : ''}${effort ? ` · ${t('{e} efor', { e: effort })}` : ''}`
 }
 
 /**
@@ -1932,12 +2142,12 @@ function ghostDesk(k: K, w: Worker, cell: Cell, packAt: number, sit?: { until: n
   const seated = sit && k.now < sit.until ? until(sit.until - k.now, sit.svg) : ''
   // the things are folded away (or lite draws none): the worker still sits there until it stands up
   if (k.now > packAt + 900 || k.lite) {
-    if (seated) k.walkers.push(seated)
+    if (seated) k.walkers.push({ y: cell.seat[1], svg: seated })
     return
   }
   const d = deskData(k, w)
   const fold = (inner: string) => `<g class="fbb" style="animation:fold .8s ${n2((packAt - k.now) / 1000)}s 1 both">${inner}</g>`
-  k.ghosts.push(until(Math.max(packAt, sit?.until ?? 0) + 900 - k.now, `<g>${fold(framed(k, cell.box, (b, fc) => P.deskBack(b, k.L.variant, d, fc)))}${seated}${fold(framed(k, cell.box, (b, fc) => P.deskFront(b, k.L.variant, d, fc)))}</g>`))
+  k.ghosts.push({ y: cell.lane, svg: until(Math.max(packAt, sit?.until ?? 0) + 900 - k.now, `<g>${fold(framed(k, cell.box, (b, fc) => P.deskBack(b, k.L.variant, d, fc)))}${seated}${fold(framed(k, cell.box, (b, fc) => P.deskFront(b, k.L.variant, d, fc)))}</g>`) })
 }
 
 /** A worker leaving: its desk packs up, it waves, walks to the door and is gone. */
@@ -1967,9 +2177,9 @@ function leaver(k: K, w: Worker, coffeeAt: Pt): void {
   const up = seated ? sitLift(k, kind) : 0
   const sitting = seated ? { until: waveAt, svg: drawCharacter(kind, 'idle', seat[0], n2(seat[1] - up), size, { tired: k.fat }) } : undefined
   if (cell && seated) ghostDesk(k, w, cell, vs, sitting)
-  else if (sitting && now < waveAt) k.walkers.push(until(waveAt - now, sitting.svg))
+  else if (sitting && now < waveAt) k.walkers.push({ y: seat[1], svg: until(waveAt - now, sitting.svg) })
   // on its feet with a wave, then out (one that was walking stops where it is and waves)
-  k.walkers.push(walker({ kind, size, pts: up >= 0.5 ? [[start[0], n2(start[1] - up)], ...pts] : pts, t0, dur, holdFrom: seated || fromCoffee ? waveAt : Math.min(now, waveAt), pre: 'wave', stay: 400, fadeOut: true, speed: k.speed, tired: k.fat, shadow: !k.lite }))
+  k.walkers.push({ y: maxY(pts), svg: walker({ kind, size, pts: up >= 0.5 ? [[start[0], n2(start[1] - up)], ...pts] : pts, t0, dur, holdFrom: seated || fromCoffee ? waveAt : Math.min(now, waveAt), pre: 'wave', stay: 400, fadeOut: true, speed: k.speed, tired: k.fat, shadow: !k.lite }) })
   const cb = charBox(kind, size)
   const bw = Math.max(80, k.fs * 12)
   if (!k.byes.some(p => Math.abs(p[0] - start[0]) < bw && Math.abs(p[1] - start[1]) < bubbleH(k.fs) * 2)) {
@@ -2022,7 +2232,7 @@ function catAt(k: K, spot: Pt, at: number): string {
   const dx = n1(k.L.door[0] - spot[0])
   const inner = walkIn ? `<g style="--cx:${dx}px;animation:catin 4s ${n2((at - k.now) / 1000)}s 1 both">${body}</g>` : body
 
-  return `<g transform="translate(${n1(spot[0])} ${n1(spot[1])})"><title>Ofis kedisi: ofis 5 dakikadır boş</title>${inner}</g>`
+  return `<g transform="translate(${n1(spot[0])} ${n1(spot[1])})"><title>${esc('Ofis kedisi: ofis 5 dakikadır boş')}</title>${inner}</g>`
 }
 
 // ——— the scene alone ———————————————————————————————————————————

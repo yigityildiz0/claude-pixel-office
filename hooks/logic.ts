@@ -1,5 +1,20 @@
 // Pure rules: what a tool call, a thought or a site means for the office.
+import { L } from './dil'
+import { kisaAd, modelBilgisi } from './model'
 import type { Activity, Duty, FeedKind, MascotKind, Progress, Screen, SiteKind, ThinkKind, Usage, Worker } from '../types'
+import { dil, pct, t } from './dil'
+import { genelPencereler, kisaPencere, limitLabel as kotaLimitLabel, pencereMs, pencereOf, planSekli } from './kota'
+
+/**
+ * A table of Turkish words read in the language in use: each key's value is `t()` of its Turkish word,
+ * so `TABLE[key]` follows the language without its callers changing.
+ */
+function ceviri<K extends string | number>(tr: Readonly<Record<K, string>>): Readonly<Record<K, string>> {
+  const out = {} as Record<K, string>
+  for (const k of Object.keys(tr) as unknown as K[]) Object.defineProperty(out, k, { get: () => t(tr[k]), enumerable: true })
+
+  return out
+}
 
 export const TEAM_COLORS = [
   // mid tones that read on graphite and on ivory alike: clay, sky, heather, rose,
@@ -32,7 +47,7 @@ export function nameFor(index: number): string {
   return `Ajan ${Math.max(0, Math.floor(index)) + 1}`
 }
 
-export const ACTIVITY_LABEL: Record<Activity, string> = {
+export const ACTIVITY_LABEL: Readonly<Record<Activity, string>> = ceviri({
   idle: 'Boşta',
   thinking: 'Düşünüyor',
   answering: 'Cevap yazıyor',
@@ -48,14 +63,14 @@ export const ACTIVITY_LABEL: Record<Activity, string> = {
   done: 'Bitirdi',
   failed: 'Hata',
   leaving: 'Çıkıyor',
-}
+})
 
 export function activityLabel(w: Pick<Worker, 'activity' | 'think'>): string {
   return w.activity === 'thinking' && w.think ? THINK_LABEL[w.think] : ACTIVITY_LABEL[w.activity]
 }
 
 export function esc(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  return L(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
 /** One decimal, for SVG numbers. */
@@ -107,7 +122,7 @@ export function siteOf(text: string): SiteKind {
   return 'web'
 }
 
-export const SITE_LABEL: Record<SiteKind, string> = {
+export const SITE_LABEL: Readonly<Record<SiteKind, string>> = ceviri({
   youtube: 'YouTube',
   reddit: 'Reddit',
   x: 'X',
@@ -119,7 +134,7 @@ export const SITE_LABEL: Record<SiteKind, string> = {
   paper: 'Makale',
   claude: 'Anthropic',
   web: 'Web',
-}
+})
 
 /** A monitor reading before its time stamp: what readTool and the chunk watcher hand the desk. */
 export type ScreenSpec = Omit<Screen, 'at'>
@@ -438,7 +453,7 @@ export function thinkKind(text: string): ThinkKind {
   return best
 }
 
-export const THINK_LABEL: Record<ThinkKind, string> = {
+export const THINK_LABEL: Readonly<Record<ThinkKind, string>> = ceviri({
   plan: 'Planlıyor',
   debug: 'Hata avında',
   research: 'Araştırmayı kurguluyor',
@@ -447,7 +462,7 @@ export const THINK_LABEL: Record<ThinkKind, string> = {
   code: 'Kodu kurguluyor',
   math: 'Hesaplıyor',
   general: 'Düşünüyor',
-}
+})
 
 /** The last whole sentence of a thinking text, short enough for a bubble. */
 export function thoughtGist(text: string, max: number): string {
@@ -459,7 +474,7 @@ export function thoughtGist(text: string, max: number): string {
   return clip(last, max)
 }
 
-export const QUIPS = {
+const QUIPS_TR = {
   hello: [
     'Merhaba patron! Hemen başlıyorum.',
     'Kahvemi aldım, işe koyuluyorum.',
@@ -474,17 +489,16 @@ export const QUIPS = {
   turn: ['Yeni iş geldi!', 'Hemen bakıyorum.', 'Anladım, başlıyorum.'],
 }
 
-export function limitLabel(kind: string): string {
-  const known: Record<string, string> = {
-    five_hour: '5 saat',
-    seven_day: 'Haftalık',
-    seven_day_opus: 'Haftalık Opus',
-    seven_day_sonnet: 'Haftalık Sonnet',
-    spend_limit: 'Harcama',
-  }
+/** Short lines a desk says, in the language in use (each list read anew). */
+export const QUIPS: Readonly<Record<keyof typeof QUIPS_TR, readonly string[]>> = (() => {
+  const out = {} as Record<keyof typeof QUIPS_TR, readonly string[]>
+  for (const k of Object.keys(QUIPS_TR) as Array<keyof typeof QUIPS_TR>) Object.defineProperty(out, k, { get: () => QUIPS_TR[k].map(s => t(s)), enumerable: true })
 
-  return known[kind] ?? kind.replace(/_/g, ' ')
-}
+  return out
+})()
+
+/** A limit's name ("5 saat", "Haftalık", "Haftalık · Fable"): read off its kind, no fixed list (kota.ts). */
+export const limitLabel = kotaLimitLabel
 
 export function fmtTokens(n: number | undefined): string {
   if (n === undefined) return '—'
@@ -496,14 +510,17 @@ export function fmtTokens(n: number | undefined): string {
 
 export function fmtDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
-  if (s < 60) return `${s}sn`
+  if (s < 60) return t('{s}sn', { s })
   const m = Math.floor(s / 60)
-  if (m < 60) return `${m}dk ${s % 60}sn`
+  if (m < 60) return t('{m}dk {s}sn', { m, s: s % 60 })
   const h = Math.floor(m / 60)
-  if (h < 24) return `${h}sa ${m % 60}dk`
+  if (h < 24) return t('{h}sa {m}dk', { h, m: m % 60 })
 
-  return `${Math.floor(h / 24)}g ${h % 24}sa`
+  return t('{d}g {h}sa', { d: Math.floor(h / 24), h: h % 24 })
 }
+
+/** A duration's trailing seconds, in either language ('5dk 12sn' → '5dk', '5m 12s' → '5m'). */
+const NO_SECONDS = / \d+(?:sn|s)$/
 
 /** Istanbul wall time (UTC+3 all year) for a clock-reading `now`. */
 export function istanbul(now: number): { h: number; m: number; s: number; text: string } {
@@ -545,12 +562,62 @@ export type Forecast = {
 
 const WINDOW_MS: Record<string, number> = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000 }
 
+/** `reg query ... /v AppsUseLightTheme`'s answer as a mode: 0x1 light, 0x0 dark, else unknown. */
+export function themeOfReg(out: string): 'light' | 'dark' | undefined {
+  const m = /AppsUseLightTheme\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(out)
+  if (!m) return undefined
+
+  return parseInt(m[1] as string, 16) === 0 ? 'dark' : 'light'
+}
+
+/** One window as kota-bandi forecast it (its shared `kota-tahmin.json`): the band's own blend of every chat's readings. */
+export type BandForecast = { kind: string; percent: number; resetsAt: number; status: string; projected: number; runOutAt: number }
+export type BandPace = { at: number; list: BandForecast[] }
+
+// The band's latest forecast, when kota-bandi runs: the office takes its pace so the band and the office never tell
+// two different stories for one window. Fresh for 3 minutes; a window whose reset is not this one's is ignored.
+let bandPace: BandPace | undefined
+const BAND_FRESH_MS = 180_000
+export function setBandPace(p: BandPace | undefined): void {
+  bandPace = p
+}
+
+/** The shared file's text as a forecast list; anything malformed is dropped. */
+export function bandPaceOf(text: string): BandPace | undefined {
+  try {
+    const v = JSON.parse(text) as { at?: unknown; list?: unknown }
+    if (typeof v?.at !== 'number' || !Array.isArray(v.list)) return undefined
+    const list = v.list.filter(
+      (f): f is BandForecast =>
+        !!f && typeof f.kind === 'string' && [f.percent, f.resetsAt, f.projected, f.runOutAt].every(n => typeof n === 'number' && Number.isFinite(n)) && typeof f.status === 'string',
+    )
+
+    return { at: v.at, list }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The band's pace for a window, in percent per hour: from its projection at the reset ('ok') or the moment it runs out
+ * ('out'). Undefined when the band has nothing fresh for this very window (its reset within 10 minutes of this one).
+ */
+export function bandRate(kind: string, pct: number, resetAt: number, now: number, pace: BandPace | undefined = bandPace): number | undefined {
+  if (!pace || now - pace.at > BAND_FRESH_MS || pace.at - now > 60_000) return undefined
+  const f = pace.list.find(x => x.kind === kind && Math.abs(x.resetsAt - resetAt) <= 10 * 60_000)
+  if (!f) return undefined
+  if (f.status === 'out' && f.runOutAt > now) return Math.max(0, (100 - pct) / ((f.runOutAt - now) / 3_600_000))
+  if (f.status === 'ok' && resetAt > now) return Math.max(0, (f.projected - pct) / ((resetAt - now) / 3_600_000))
+
+  return undefined
+}
+
 /**
  * How fast a limit is filling and when it would be full. The pace is the slope of
  * the recent readings (the last hour for the 5-hour limit, the last day for the week),
  * blended with the average since the window opened, so one burst does not swing it.
  */
-export function forecast(kind: string, pct: number, resetsAt: string | undefined, samples: readonly Sample[], now: number): Forecast {
+export function forecast(kind: string, pct: number, resetsAt: string | undefined, samples: readonly Sample[], now: number, pace: BandPace | undefined = bandPace): Forecast {
   const resetAt = resetsAt ? Date.parse(resetsAt) : NaN
   const hasReset = Number.isFinite(resetAt) && resetAt > now
   const span = WINDOW_MS[kind] ?? WINDOW_MS.seven_day as number
@@ -586,7 +653,9 @@ export function forecast(kind: string, pct: number, resetsAt: string | undefined
     // at least half an hour (5-hour) or a whole day (week) under the average
     if (hours > (isFive ? 0.1 : 0.5)) average = pct / Math.max(hours, isFive ? 0.5 : 24)
   }
-  const rate = slope !== undefined && average !== undefined ? 0.65 * slope + 0.35 * average : slope ?? average
+  const own = slope !== undefined && average !== undefined ? 0.65 * slope + 0.35 * average : slope ?? average
+  // kota-bandi's pace first, when it runs: one forecast for the band and the office
+  const rate = (hasReset ? bandRate(kind, pct, resetAt, now, pace) : undefined) ?? own
   if (!hasReset) return { rate, line: pct > 0 ? 'sıfırlanma zamanı bilinmiyor' : 'ilk mesajla başlar', tone: 'idle' }
   if (rate === undefined) return { resetAt, line: `sıfırlanma ${resetIn(resetsAt, now)} sonra · hız ölçülüyor`, tone: 'idle' }
   if (rate < 0.05) return { rate, resetAt, atReset: pct, line: `sabit · sıfırlanma ${resetIn(resetsAt, now)} sonra`, tone: 'ok' }
@@ -636,6 +705,29 @@ export function level(pct: number | undefined): { color: string; word: string } 
 }
 
 
+// —— the live subagent count ——————————————————————————————————
+
+export type AgentCounts = { claude: number; codex: number; agy: number; total: number }
+
+/**
+ * The subagents at work right now, by platform: a desk that is seated, not finished and not leaving (a helper
+ * waiting for your approval counts; a teammate idle for a message does not). Claude Code's own loops are
+ * 'claude'; Codex and Antigravity come from their mascots (the platform the desk runs on).
+ */
+export function agentCounts(list: readonly Pick<Worker, 'id' | 'endedAt' | 'activity' | 'via' | 'model' | 'guess' | 'kind'>[]): AgentCounts {
+  const out: AgentCounts = { claude: 0, codex: 0, agy: 0, total: 0 }
+  for (const w of list) {
+    if (w.id === 'boss' || w.endedAt !== undefined || w.activity === 'leaving' || w.activity === 'idle') continue
+    const m = mascotFor(w, false)
+    if (m === 'gpt') out.codex++
+    else if (m === 'agy') out.agy++
+    else out.claude++
+    out.total++
+  }
+
+  return out
+}
+
 // —— models, mascots and duties ——————————————————————————————
 
 export type MascotFamily = 'Claude' | 'GPT' | 'Antigravity'
@@ -648,7 +740,7 @@ export const MASCOT_INFO: Readonly<Record<MascotKind, { label: string; family: M
   boss: { label: 'Patron', family: 'Claude', accent: '#E8833A', creature: 'taçlı turuncu çalışan' },
 }
 
-const GPT_NAME = /(^|[^a-z])(sol|terra|luna|astra)([^a-z]|$)/
+const GPT_NAME = /(^|[^a-z])(sol|terra|luna|astra)([^a-z]|$)|(^|[^a-z])o\d{1,2}([^a-z0-9]|$)/
 
 /**
  * The platform a model id points to, for a worker that carries no platform of its own (an old record,
@@ -659,7 +751,7 @@ export function mascotOf(model: string | undefined, isBoss?: boolean): MascotKin
   if (isBoss) return 'boss'
   const m = splitEffort(model ?? '').model.toLowerCase()
   if (/opus|sonnet|haiku|fable|claude/.test(m)) return 'claude'
-  if (m.includes('gemini') || m.includes('argon')) return 'agy'
+  if (m.includes('gemini') || m.includes('gemma') || m.includes('argon')) return 'agy'
   if (GPT_NAME.test(m) || /gpt|codex|openai/.test(m)) return 'gpt'
 
   return 'claude'
@@ -670,9 +762,19 @@ export function mascotOf(model: string | undefined, isBoss?: boolean): MascotKin
  * a worker with a platform (Codex, Antigravity) is that platform's, a Claude Code loop is the orange one,
  * and an outside worker with no platform of its own (the Gemini CLI) is read off its model.
  */
-export function mascotFor(w: Pick<Worker, 'id' | 'model' | 'via' | 'guess'> & { kind?: Worker['kind'] }, isBoss = w.id === 'boss'): MascotKind {
+export function mascotFor(w: Pick<Worker, 'id' | 'model' | 'via' | 'guess'> & { kind?: Worker['kind']; platform?: Worker['platform'] }, isBoss = w.id === 'boss'): MascotKind {
   if (isBoss) return 'boss'
   if (w.via) return w.via
+  // the platform says it even without a `via` (an older record): another Claude Code session is the orange worker on
+  // any backend (GLM, DeepSeek, GPT through a proxy), Codex is Codex's, Antigravity Antigravity's
+  switch (w.platform) {
+    case 'claude_dis':
+      return 'claude'
+    case 'codex':
+      return 'gpt'
+    case 'antigravity':
+      return 'agy'
+  }
   if (w.kind === 'external') return mascotOf(w.model || w.guess)
 
   return 'claude'
@@ -683,6 +785,22 @@ const cap = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 // the Claude CLI's short names ('sonnet', 'opus', 'opusplan', a workflow's model: 'sonnet') and the
 // version each stands for today (the CLI's model list: Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5)
 const ALIAS_VERSION: Readonly<Record<string, string>> = { opus: '5.5', sonnet: '5.5', haiku: '5.5', fable: '5.1' }
+
+/** Words of a model id that are not part of its name (a channel, a date, the effort a CLI appends). */
+const NOT_NAME = /^(preview|latest|beta|alpha|exp|experimental|stable|fast|high|low|medium|minimal|xhigh|thinking|instruct|chat|it|v\d+|\d+|\d{8}|20\d\d)$/
+
+/** The name words after a model's version ('-codex-max' → ' Codex Max', '-x' → ' X'): at most two, letters first, never a date or channel. */
+function variantOf(rest: string | undefined): string {
+  const words: string[] = []
+  for (const w of (rest ?? '').split(/[-_ ]/)) {
+    if (w === '') continue
+    if (NOT_NAME.test(w) || !/^[a-z][a-z0-9]{0,11}$/.test(w)) break
+    words.push(cap(w))
+    if (words.length === 2) break
+  }
+
+  return words.length > 0 ? ` ${words.join(' ')}` : ''
+}
 
 const version = (major: string | undefined, minor: string | undefined): string => (major ? `${major}${minor !== undefined ? `.${minor}` : ''}` : '')
 
@@ -699,32 +817,46 @@ export function modelLabel(model: string | undefined, _via?: Worker['via']): str
   if (m === 'codex') return 'Codex'
   const claude = /(opus|sonnet|haiku|fable)[-_ ]?(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/.exec(m)
   if (claude) return `${cap(claude[1] as string)} ${version(claude[2], claude[3])}`
+  // any other family a future Claude brings: 'claude-orion-5-1' → 'Orion 5.1'
+  const generic = /claude[-_ ]([a-z]{3,14})[-_ ](\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/.exec(m)
+  if (generic && !/^(code|sonnet|opus|haiku|fable)$/.test(generic[1] as string)) return `${cap(generic[1] as string)} ${version(generic[2], generic[3])}`
   const old = /(\d+)[-.](\d)[-.](opus|sonnet|haiku)/.exec(m)
   if (old) return `${cap(old[3] as string)} ${old[1]}.${old[2]}`
   const family = /(opus|sonnet|haiku|fable)/.exec(m)
   if (family) return `${cap(family[1] as string)} ${ALIAS_VERSION[family[1] as string]}`
   const oss = /gpt[-_ ]?oss[-_ ]?(\d+)\s*b?/.exec(m)
   if (oss) return `GPT-OSS ${oss[1]}B`
-  const gpt = /gpt[-_ ]?(\d+(?:\.\d+)?)(?:[-_ ]?([a-z]+))?/.exec(m)
-  if (gpt) {
-    const name = gpt[2]
-    const shown = name === undefined ? '' : name === 'codex' ? (/codex[-_ ]max/.test(m) ? ' Codex Max' : ' Codex') :/^(sol|terra|luna|astra|mini|nano|pro|max)$/.test(name) ? ` ${cap(name)}` : ''
-
-    return `GPT-${gpt[1]}${shown}`
-  }
+  const gpt = /gpt[-_ ]?(\d+(?:\.\d+)?)((?:[-_ ][a-z0-9]+)*)/.exec(m)
+  if (gpt) return `GPT-${gpt[1]}${variantOf(gpt[2])}`
+  const oSeries = /(?:^|[^a-z])(o\d{1,2})((?:[-_ ][a-z0-9]+)*)/.exec(m)
+  if (oSeries) return `${oSeries[1]}${variantOf(oSeries[2])}`
   const named = GPT_NAME.exec(m)
   if (named) return `GPT ${cap(named[2] as string)}`
   if (m.includes('claude')) return 'Claude'
-  const gem = /gemini[-_ ]?(\d+(?:\.\d+)?)?(?:[-_ ]?(argon|flash[-_ ]lite|flash|pro|ultra|nano))?/.exec(m)
-  if (gem) {
-    const name = gem[2] ? ` ${gem[2].split(/[-_ ]/).map(cap).join(' ')}` : ''
-
-    return `Gemini${gem[1] ? ` ${gem[1]}` : ''}${name}`
-  }
+  const gem = /gemini[-_ ]?(\d+(?:\.\d+)?)?((?:[-_ ][a-z0-9]+)*)/.exec(m)
+  if (gem) return `Gemini${gem[1] ? ` ${gem[1]}` : ''}${variantOf(gem[2])}`
   if (m.includes('argon')) return 'Gemini Argon'
   if (/(^|[^a-z])(gpt|openai)([^a-z]|$)/.test(m)) return 'GPT'
 
+  // a family none of the rules above names: model.ts's general reading (provider prefix, family, version)
+  const b = modelBilgisi(id)
+  if (b.saglayici) return clip(kisaAd(b), 28)
+
   return clip(id, 28)
+}
+
+/**
+ * The shortest readable name of a model, for a desk card with room for one short word or two: the name up
+ * to its version ('GPT-6.2 Sol' → 'GPT-6.2', 'Gemini 5 Zircon' → 'Gemini 5'), read off the plate's own
+ * label by the same general rules (no list of names). Undefined where the plate's label is as short already.
+ */
+export function modelShortLabel(model: string | undefined, via?: Worker['via']): string | undefined {
+  if (!model?.trim()) return undefined
+  const full = modelLabel(model, via)
+  const hit = /^(.*?\d[\d.]*)\s+\S.*$/.exec(full)
+  const short = hit ? (hit[1] as string) : full
+
+  return short.length >= 3 ? short : undefined
 }
 
 // —— efforts ——
@@ -1227,4 +1359,48 @@ export function fatigue(usage: Pick<Usage, 'limits' | 'samples'>, now: number): 
   if (u >= 60) return 1
 
   return 0
+}
+
+// —— 2.1 (#7): the pane's size correction (Ayarlar → Boyut) ——
+const SCALE_MIN = 0.7
+const SCALE_MAX = 1.3
+
+/** The pane's size correction as set (70–130 %, steps of 10); anything else is 100 %. */
+export function scaleOf(p: { olcek?: unknown }): number {
+  const v = typeof p.olcek === 'number' && Number.isFinite(p.olcek) ? p.olcek : 1
+
+  return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(v * 10) / 10))
+}
+
+/** One step of the size correction up or down, within its range. */
+export function stepScale(cur: number, dir: 1 | -1): number {
+  return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round((cur + dir * 0.1) * 10) / 10))
+}
+
+/**
+ * The team as a tree, for the Ekip tab: each worker under the one who hired it (`parentId`), depth first, in the
+ * order given. A parent not in the list, or a loop, puts a worker at the top; nobody is shown twice or dropped.
+ */
+export function treeOrder<T extends { id: string; parentId?: string }>(rows: readonly T[]): Array<{ w: T; depth: number }> {
+  const ids = new Set(rows.map(r => r.id))
+  const kids = new Map<string, T[]>()
+  const roots: T[] = []
+  for (const r of rows) {
+    const p = r.parentId
+    if (p !== undefined && p !== r.id && ids.has(p)) kids.set(p, [...(kids.get(p) ?? []), r])
+    else roots.push(r)
+  }
+  const out: Array<{ w: T; depth: number }> = []
+  const seen = new Set<string>()
+  const walk = (w: T, depth: number): void => {
+    if (seen.has(w.id)) return
+    seen.add(w.id)
+    out.push({ w, depth })
+    for (const k of kids.get(w.id) ?? []) walk(k, depth + 1)
+  }
+  for (const r of roots) walk(r, 0)
+  // (workers caught in a loop of parents have no root: shown at the top, after the rest)
+  for (const r of rows) walk(r, 0)
+
+  return out
 }

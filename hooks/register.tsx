@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderElement } from 'claude-code'
 
-import type { ActLoop, ActState, Breakdown, Daily, FaultCode, FeedItem, FeedKind, Stats, Tab, Talk, Turn, UiPrefs, Usage, Worker } from '../types'
+import type { ActLoop, ActState, Breakdown, Costs, Daily, FaultCode, FeedItem, FeedKind, Stats, Tab, Talk, Turn, UiPrefs, Usage, Worker } from '../types'
 import {
   ACTS,
   activeLoop,
@@ -22,7 +22,11 @@ import {
   type ErrorClassification,
   type ToolFacts,
 } from './activities'
-import { CV_FAULT, CV_LOOK, CV_VIA, cvKey, isFinished, readSnapshot, type CvAgent, type CvSnapshot } from './cetvel'
+import { CV_FAULT, CV_LOOK, CV_VIA, cvKey, isFinished, isSeatable, readSnapshot, type CvAgent, type CvSnapshot } from './cetvel'
+import { CX_LIST_MS, CX_WORK_MS, codexAgent, dayFolders, mergeAgents, readRollout, rolloutId, type CodexSession } from './codex'
+import { dayTotal, ownSpend, type DayRecord } from './gunluk'
+import { agentsOfConversations, agentsOfProcesses, claimOf, dropDuplicated, newTrack, PROCESS_ARGV, readProcessRows, readSharedProcs, TASKLIST_LOOKS, trackProcesses, watchedSig, withClaim, type ProcRow } from './surec'
+import { HOST_ARGV, OWN_READ_MS, carryClaim, isForeign, isMine, loadOthers, ownFileName, parseOwn, pruneOwn, readHostPid, saveOwn, viaOfCall, type ClaimMemo, type Own, type OwnCache } from './sahiplik'
 import { breakdownHud, hudSvg, isBusy, useHudTheme } from './hud'
 import { ARRIVAL_WINDOW_MS, ARRIVE_MS, LEAVE_MS, layoutOffice, movesOu, nextHint, trackMoves } from './layout'
 import type { Box, LayoutHint, Move, MoveState, OfficeLayout } from './layout'
@@ -63,20 +67,40 @@ import {
   istanbul,
   dayKey,
   withSample,
+  scaleOf,
+  stepScale,
+  themeOfReg,
+  treeOrder,
+  bandPaceOf,
+  setBandPace,
 } from './logic'
 import type { Sample } from './logic'
-import { isAlive, readShared, writeShared } from './shared'
+import { HOUR, MIN, capMap, capSet, healthLine, healthOf, makeGate, stretch, sweepIfDue, type Health, type SweepRule } from './kaynak'
+import { FORECAST_FILE, isAlive, readShared, readSharedFile, sharedHealth, sweepShared, writeShared } from './shared'
+import { L, getLang, setLang, t, tx } from './dil'
+import { PRICE_DATE } from './fiyat'
+import { boundsOf, combine, parseKadranCost, parseScan, usdText, type KadranCost } from './maliyet'
 
 const PANE = 'piksel-ofis'
 const TITLE = 'Piksel Ofis'
 // a burst of events lands as one redraw: fewer redraws, a steadier picture
 const FLUSH_MS = 900
-const LINGER_MS = 40_000
+const LINGER_MS = 7000
 const THINK_PUSH_MS = 1600
 // the desktop draws a cell of the pane about this many pixels wide and tall:
 // the HUD is drawn to the pane's own size from them
 const CELL_PX = 8
 const ROW_PX = 17
+/** #11: the legend under the picture (Ayarlar → Açıklamalar): what each thing in the office means. */
+const LEGEND: ReadonlyArray<readonly [string, string]> = [
+  ['Bağlam (su sebili)', 'sohbetin bağlam penceresinin dolu kısmı; kesikli kırmızı çizgi oto-sıkıştırma eşiği.'],
+  ['Batarya', 'planın her penceresinden KALAN hak (Ultra’da haftalık ve varsa model sayacı; Max’te 5 saatlik ve haftalık).'],
+  ['Tahmin halkası', 'pencerenin kendisi, tepesi yenilenme anı: soluk kısım geçen süre, beyaz nokta şimdi; yeşil bu hızla yeter, amber bitişe dek, kırmızı hak bittikten sonrası.'],
+  ['Tabela', 'BUGÜN ve BU SOHBET API karşılığıdır (≈, fatura değil); OKUMA, ARAMA, YAZIM, KOMUT, WEB bu sohbetin araç çağrıları, BİTEN İŞ biten ajan işleri.'],
+  ['Kapı', 'içerideki / toplam ajan; çok kalabalıkta sığmayanlar levhada.'],
+  ['Masa rozeti', '>_ Codex · mavi ok Antigravity · iki pencere başka bir Claude Code oturumu · rozetsiz Claude alt ajanı.'],
+  ['Durumlar', 'amber halka seni bekliyor · kırmızı ! hata · ekran ışığı çalışıyor · kahve köşesi iş bitti.'],
+]
 const BOSS = { name: 'Patron', color: '#D97757' }
 const OUTSIDE = { name: 'Dışarıdan', color: '#8F8D85' }
 
@@ -298,6 +322,11 @@ const autoA = atom({ plugin: 'piksel-ofis', key: 'auto' } as const, { isOn: true
 const frameA = atom({ plugin: 'piksel-ofis', key: 'frame' } as const, 0, { shape: 'frame-1' })
 // the app's own light or dark theme
 const themeA = atom({ plugin: 'piksel-ofis', key: 'theme' } as const, 'dark' as 'dark' | 'light', { shape: 'theme-1' })
+const costsA = atom(
+  { plugin: 'piksel-ofis', key: 'costs' } as const,
+  { at: 0, chat: {}, today: {}, week: {}, month: {}, estimated: false, unknown: 0, weekStart: 0 } as Costs,
+  { shape: 'costs-1' },
+)
 const dailyA = atom({ plugin: 'piksel-ofis', key: 'daily' } as const, { day: '', usd: 0, sessions: 0, at: 0 } as Daily, { shape: 'daily-1' })
 const statsA = atom(
   { plugin: 'piksel-ofis', key: 'stats' } as const,
@@ -426,8 +455,10 @@ function taskEnd(status: string | undefined): 'done' | 'failed' | 'stopped' | un
 /** A Workflow script's agent() options: the one model and the one effort it names, if it names one of each. */
 function workflowHint(script: string, now: number): WfHint {
   const distinct = (re: RegExp) => [...new Set([...script.matchAll(re)].map(m => m[1] as string))]
-  // a workflow's agents are Claude loops: a 'model:' naming anything else is text (a prompt's example)
-  const models = distinct(/\bmodel\s*:\s*['"`]([\w.\-[\]]{2,60})['"`]/g).filter(m => /opus|sonnet|haiku|fable|claude/i.test(m))
+  // a workflow's agents are Claude loops: a 'model:' naming anything else is text (a prompt's example).
+  // Claude's by its provider prefix or a CLI alias (model.ts): no list of model names.
+  const isClaude = (m: string) => /opus|sonnet|haiku|claude/i.test(m)
+  const models = distinct(/\bmodel\s*:\s*['"`]([\w.\-[\]]{2,60})['"`]/g).filter(isClaude)
   const efforts = distinct(/\beffort\s*:\s*['"`]?(\w{2,12})['"`]?/g).map(e => normEffort(e)).filter((e): e is string => e !== undefined)
   const hint: WfHint = { at: now }
   if (models.length === 1) hint.model = models[0]
@@ -535,8 +566,8 @@ let newsAt = 0
 const FRAME_MS = 8000
 // news (an order, a report, a message) is painted sooner, while it is still happening
 const URGENT_MS = 2500
-type Snap = { workers: Worker[]; feed: FeedItem[]; usage: Usage; turn: Turn; stats: Stats; daily: Daily; talks: Talk[] }
-type Size = { width: number; fill: number; theme: 'dark' | 'light'; motion: boolean; auto: { isOn: boolean; at: number }; key: string }
+type Snap = { workers: Worker[]; feed: FeedItem[]; usage: Usage; turn: Turn; stats: Stats; daily: Daily; costs: Costs; talks: Talk[] }
+type Size = { width: number; fill: number; theme: 'dark' | 'light'; motion: boolean; auto: { isOn: boolean; at: number; motor?: boolean }; key: string }
 let snap: Snap | undefined
 let size: Size | undefined
 let frame: { key: string; hud: ReturnType<typeof hudSvg>; at: number; size: string } | undefined
@@ -563,12 +594,13 @@ type HudArgs = Parameters<typeof hudSvg>[0] & {
 type Extra = Pick<HudArgs, 'layout' | 'moves' | 'relayout' | 'settled'>
 
 /** The drawing's height: the pane's rows less the toolbar, never so small that the office cannot be laid out. */
-const heightOf = (at: Size): number => Math.max(160, at.fill)
+// #8: the same floor as the drawing's (hud paneSize): the layout and the picture agree on a short pane
+const heightOf = (at: Size): number => Math.max(300, at.fill)
 
 /** Draws a frame; `lastFrameAt` is when the previous one was drawn, so events since then play from their start. */
 function drawFrame(s: Snap, at: Size, now: number, lastFrameAt: number | undefined, extra: Extra): ReturnType<typeof hudSvg> {
   useHudTheme(at.theme)
-  const args: HudArgs = { ...s, now, motion: at.motion, width: at.width, fill: heightOf(at), autoCompact: at.auto, daily: s.daily, talks: s.talks, lastFrameAt, ...extra }
+  const args: HudArgs = { ...s, now, motion: at.motion, width: at.width, fill: heightOf(at), autoCompact: at.auto, daily: s.daily, costs: s.costs, talks: s.talks, lastFrameAt, ...extra }
 
   return hudSvg(args)
 }
@@ -611,9 +643,9 @@ function drawLive(s: Snap, at: Size, now: number, lastFrameAt: number | undefine
 }
 
 async function readSnap($: $): Promise<Snap> {
-  const [workers, feed, usage, turn, stats, daily, talks] = await Promise.all([read($, workersA), read($, feedA), read($, usageA), read($, turnA), read($, statsA), read($, dailyA), read($, talksA)])
+  const [workers, feed, usage, turn, stats, daily, costs, talks] = await Promise.all([read($, workersA), read($, feedA), read($, usageA), read($, turnA), read($, statsA), read($, dailyA), read($, costsA), read($, talksA)])
 
-  return { workers, feed, usage, turn, stats, daily, talks }
+  return { workers, feed, usage, turn, stats, daily, costs, talks }
 }
 
 // the settled picture is drawn to be compared, not shown: an unchanged state is not drawn again for
@@ -622,8 +654,10 @@ const CHECK_MS = 15_000
 let checked: { sig: string; key: string } | undefined
 
 async function paint($: $): Promise<void> {
-  snap = await readSnap($)
+  setLang((await read($, prefsA)).lang)
+  // no picture asked for (a terminal, or the pane never opened): nothing to draw, and no snapshot to take
   if (!size) return
+  snap = await readSnap($)
   const now = await $.clock.now()
   const wait = frame && newsAt > frame.at ? URGENT_MS : FRAME_MS
   if (frame && frame.size === size.key && now - frame.at < wait) return
@@ -651,22 +685,66 @@ let isCompacting = false
 // compacted and still past the %: wait until the context drops below it
 let isStuck = false
 let isTurning = false
+// when this office last set the %: an older shared file (a write that failed) never takes it back
+let autoT = 0
+// the last compaction: none again for COOLDOWN_MS, nor before the context is measured afresh (its old % is stale)
+let compactedAt = 0
+let awaitsMeasure = false
+const COOLDOWN_MS = 180_000
+// the engine's own auto compact as a % of the window (the context %'s scale): undefined when off or unknown
+let engineAt: number | undefined
+let engineAtT = 0
+const ENGINE_AT_MS = 60_000
 
 async function chatOf($: $): Promise<string> {
-  if (chat) return chat
+  // read every time: a /clear goes on under a new id in the same process
   try {
     chat = await $.session.id()
   } catch {
-    chat = 'chat'
+    chat ??= 'chat'
   }
 
   return chat
 }
 
+/** The engine's threshold over the model's window, as a %; undefined when auto compact is off or unknown. */
+function engineAtOf(b: { autoCompactThreshold?: number } | undefined, window: number): number | undefined {
+  const threshold = b?.autoCompactThreshold
+  if (threshold === undefined || !(window > 0)) return undefined
+
+  return threshold > 100 ? (100 * threshold) / window : threshold
+}
+
+/** The % at which the engine compacts by itself (mid-turn too), read at most once a minute: a local estimate, no tokens. */
+async function readEngineAt($: $): Promise<number | undefined> {
+  const now = await $.clock.now()
+  if (engineAtT > 0 && now - engineAtT < ENGINE_AT_MS) return engineAt
+  engineAtT = now
+  try {
+    const usage = await $.session.usage({ breakdown: 'summary' })
+    engineAt = engineAtOf(usage.context.breakdown, usage.context.window)
+  } catch {
+    engineAt = undefined
+  }
+
+  return engineAt
+}
+
+/** The threshold the water cooler marks: the engine's when it compacts first (at or below the office's %). */
+const shownAuto = (auto: { isOn: boolean; at: number }): { isOn: boolean; at: number; motor?: boolean } =>
+  auto.isOn && engineAt !== undefined && engineAt <= auto.at ? { isOn: true, at: engineAt, motor: true } : auto
+
+/** A compaction finished: no auto compact until the context is measured again and the cooldown is over. */
+async function compacted($: $): Promise<void> {
+  compactedAt = await $.clock.now()
+  awaitsMeasure = true
+}
+
 /** Picks up a change made from the other mod's band. */
 async function syncAuto($: $): Promise<void> {
+  await readEngineAt($).catch(() => undefined)
   const shared = await readShared($, await chatOf($))
-  if (!shared) return
+  if (!shared || shared.t < autoT) return
   const was = await read($, autoA)
   if (was.isOn !== shared.isOn || was.at !== shared.at) await update($, autoA, () => ({ isOn: shared.isOn, at: shared.at }))
 }
@@ -675,8 +753,13 @@ async function setAuto($: $, fn: (a: { isOn: boolean; at: number }) => { isOn: b
   const next = fn(await read($, autoA))
   next.at = Math.min(AT_MAX, Math.max(AT_MIN, Math.round(next.at / AT_STEP) * AT_STEP))
   await update($, autoA, () => next)
-  await writeShared($, await chatOf($), { ...next, t: await $.clock.now() })
+  const id = await chatOf($)
+  const t = await $.clock.now()
+  autoT = t
+  await writeShared($, id, { ...next, t })
   isStuck = false
+  // (the shared write swallows its own failure: read back, so a setting kota-bandi never sees is said)
+  if ((await readShared($, id))?.t !== t) $.ui.toast('Oto-sıkıştırma ayarı ortak dosyaya yazılamadı: yalnız bu panelde geçerli')
   $.ui.toast(next.isOn ? `Oto-sıkıştırma açık: bağlam %${next.at} olunca` : 'Oto-sıkıştırma kapalı')
 }
 
@@ -706,18 +789,32 @@ async function watchAuto($: $, pct: number | undefined): Promise<void> {
   }
   if (isStuck || isTurning || isCompacting) return
   const now = await $.clock.now()
-  if ((await Promise.all(PARTNERS.map(mod => isAlive($, mod, now)))).some(Boolean)) return
-  isStuck = true
+  // just compacted: its % is stale until measured again, and a second one would only summarise the summary
+  if (awaitsMeasure || (compactedAt > 0 && now - compactedAt < COOLDOWN_MS)) return
+  // (the chat's id as it is now: a /clear goes on under a new one, the band's beat follows it)
+  const here = await chatOf($)
+  if ((await Promise.all(PARTNERS.map(mod => isAlive($, mod, now, here)))).some(Boolean)) return
+  // the engine compacts at or below this % itself, mid-turn too: the office never races it
+  const motorAt = await readEngineAt($)
+  if (motorAt !== undefined && motorAt <= auto.at) return
   isCompacting = true
   $.ui.toast(`Bağlam %${Math.round(pct)}: oto-sıkıştırılıyor (eşik %${auto.at})`)
   $.clock.after(1000, async () => {
     try {
+      // a turn started meanwhile: never mid-reply; its end tries again
+      if (isTurning) return
+      let result: Awaited<ReturnType<$['session']['compact']>> | undefined
       try {
-        await $.session.compact()
+        result = await $.session.compact()
       } catch {
         // the desktop app compacts as a turn of its own: typed, as the button does
         await $.command.run({ command: 'compact' })
       }
+      // a hook vetoed it: nothing compacted, so nothing holds the next try back
+      if (result && 'skip' in result && result.skip) return
+      // compacted (or started): held until the context drops below the %, and cooled down
+      isStuck = true
+      await compacted($)
     } catch (error) {
       $.ui.toast(`Oto-sıkıştırma başlatılamadı: ${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -727,18 +824,72 @@ async function watchAuto($: $, pct: number | undefined): Promise<void> {
 }
 
 // —— the app's theme, read from its own settings file (no process is ever started) ——
-let themeFile: { mtimeMs: number; mode?: string } | undefined
+let themeFile: { path: string; mtimeMs: number; mode?: string } | undefined
+let themePath: string | null | undefined
+// the system's own light/dark (asked of the registry, seldom: only while the app follows the system)
+let sysTheme: { at: number; mode: 'light' | 'dark' } | undefined
+const SYS_THEME_MS = 60_000
+
+/** The desktop app's config.json: %APPDATA%\Claude, else the packaged app's %LOCALAPPDATA%\Claude-Data\<id>, else macOS. */
+async function themeFileOf($: $): Promise<string | null> {
+  if (themePath !== undefined && themePath !== null) return themePath
+  const slash = (x: string) => x.replace(/\\/g, '/').replace(/\/$/, '')
+  const found: string[] = []
+  const appData = await $.env.get('APPDATA').catch(() => undefined)
+  if (appData) found.push(`${slash(appData)}/Claude/config.json`)
+  const local = await $.env.get('LOCALAPPDATA').catch(() => undefined)
+  if (local) {
+    const root = `${slash(local)}/Claude-Data`
+    for (const e of (await $.fs.list(root).catch(() => [])) ?? []) if (e.kind === 'dir') found.push(`${root}/${e.name}/config.json`)
+  }
+  const home = await $.env.get('HOME').catch(() => undefined)
+  if (home) found.push(`${slash(home)}/Library/Application Support/Claude/config.json`)
+  // the newest one written is the app in use
+  let best: { path: string; mtimeMs: number } | undefined
+  for (const path of found) {
+    const st = await $.fs.stat(path).catch(() => undefined)
+    if (st && st.kind === 'file' && (!best || st.mtimeMs > best.mtimeMs)) best = { path, mtimeMs: st.mtimeMs }
+  }
+  themePath = best?.path ?? null
+
+  return themePath
+}
+
+/** Windows' "apps use light theme" (one `reg query`, at most once a minute); dark when it cannot be read. */
+async function systemTheme($: $, now: number): Promise<'light' | 'dark'> {
+  if (sysTheme && now - sysTheme.at < SYS_THEME_MS) return sysTheme.mode
+  let mode: 'light' | 'dark' = sysTheme?.mode ?? 'dark'
+  try {
+    const r = await $.process.run(['reg', 'query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'], { timeoutMs: 5000 })
+    if (r.exitCode === 0) mode = themeOfReg(r.stdout) ?? mode
+  } catch {
+    // not Windows, or no reg: what it was
+  }
+  sysTheme = { at: now, mode }
+
+  return mode
+}
+
+/** kota-bandi's forecast of the limits, when it runs (see logic.ts `bandRate`): the office's pace follows it. */
+async function syncBandPace($: $): Promise<void> {
+  const text = await readSharedFile($, FORECAST_FILE).catch(() => undefined)
+  setBandPace(text ? bandPaceOf(text) : undefined)
+}
+
 async function syncTheme($: $): Promise<void> {
   try {
-    const appData = await $.env.get('APPDATA')
-    const home = await $.env.get('HOME')
-    const path = appData ? `${appData}/Claude/config.json` : home ? `${home}/Library/Application Support/Claude/config.json` : undefined
+    const path = await themeFileOf($)
     if (!path) return
-    const { mtimeMs } = await $.fs.stat(path)
-    if (themeFile?.mtimeMs !== mtimeMs) {
-      themeFile = { mtimeMs, mode: (JSON.parse(String(await $.fs.read(path))) as { userThemeMode?: string }).userThemeMode }
+    const st = await $.fs.stat(path).catch(() => undefined)
+    if (!st) {
+      // the app moved its file: looked for afresh next time
+      themePath = undefined
+      return
     }
-    const next = themeFile.mode === 'light' ? 'light' : 'dark'
+    if (themeFile?.path !== path || themeFile.mtimeMs !== st.mtimeMs) {
+      themeFile = { path, mtimeMs: st.mtimeMs, mode: (JSON.parse(String(await $.fs.read(path))) as { userThemeMode?: string }).userThemeMode }
+    }
+    const next = themeFile.mode === 'light' ? 'light' : themeFile.mode === 'dark' ? 'dark' : await systemTheme($, await $.clock.now())
     if (next !== (await read($, themeA))) await update($, themeA, () => next)
   } catch {
     // unknown: dark
@@ -753,38 +904,124 @@ async function syncTheme($: $): Promise<void> {
 const LIM_KEY = 'lim'
 type LimStore = Record<string, { reset?: string; s: Sample[] }>
 
+// What this chat had cost when the day began, kept in memory too: a store that lost this chat's key (another
+// chat's write over the same file, a broken store) must not make a chat that began yesterday count its whole
+// life as today's.
+const dayBase = new Map<string, number>()
+
 async function syncDaily($: $): Promise<void> {
   const now = await $.clock.now()
   const day = dayKey(now)
   const sid = await chatOf($)
   const [usage, stats] = await Promise.all([read($, usageA), read($, statsA)])
   const usd = usage.usd
-  if (usd !== undefined) {
-    const key = `gun:${day}:${sid}`
-    const had = (await $.store.get(key)) as { usd: number; base: number } | undefined
-    const base = had ? had.base : stats.sessionStart && dayKey(stats.sessionStart) === day ? 0 : usd
-    if (!had || Math.abs(had.usd - usd) >= 0.005) await $.store.set(key, { usd, base })
-  }
-  let total = 0
-  let sessions = 0
-  for (const key of await $.store.keys()) {
-    if (!key.startsWith('gun:')) continue
-    if (!key.startsWith(`gun:${day}:`)) {
-      // older than three days: dropped
-      const d = key.slice(4, 14)
-      if (Date.parse(d) < now - 3 * 86_400_000) await $.store.delete(key).catch(() => undefined)
-      continue
+  let own = 0
+  const records: DayRecord[] = []
+  try {
+    if (usd !== undefined) {
+      const key = `gun:${day}:${sid}`
+      const had = (await $.store.get(key).catch(() => undefined)) as { usd: number; base: number } | undefined
+      const spent = ownSpend({ usd, day, ...(stats.sessionStart ? { sessionStartDay: dayKey(stats.sessionStart) } : {}), ...(dayBase.has(day) ? { memBase: dayBase.get(day) as number } : {}), ...(had ? { had } : {}) })
+      dayBase.set(day, spent.base)
+      own = spent.own
+      if (!had || had.base !== spent.base || Math.abs(had.usd - usd) >= 0.005) await $.store.set(key, { usd, base: spent.base })
     }
-    const v = (await $.store.get(key)) as { usd?: number; base?: number } | undefined
-    const spent = Math.max(0, (v?.usd ?? 0) - (v?.base ?? 0))
-    if (spent > 0.004) {
-      total += spent
-      sessions++
+    for (const key of await $.store.keys()) {
+      if (!key.startsWith('gun:')) continue
+      if (!key.startsWith(`gun:${day}:`)) {
+        // older than three days: dropped
+        const d = key.slice(4, 14)
+        if (Date.parse(d) < now - 3 * 86_400_000) await $.store.delete(key).catch(() => undefined)
+        continue
+      }
+      records.push(((await $.store.get(key)) as DayRecord | undefined) ?? {})
     }
+  } catch {
+    // a store that fails (written over, broken): this chat's own spend still counts
+    records.length = 0
   }
+  const { usd: total, sessions } = dayTotal(records, own)
   const was = await read($, dailyA)
   if (was.day !== day || Math.abs(was.usd - total) >= 0.005 || was.sessions !== sessions) {
     await update($, dailyA, () => ({ day, usd: total, sessions, at: now }))
+  }
+}
+
+// —— the cost panel: scripts/maliyet-tara.mjs (incremental, a child process, never the main loop) and Kadran's maliyet.json ——
+const COST_EVERY_MS = 180_000
+// the scan limits itself (its own time budget, a heap ceiling); the outer limit is only for one that hangs
+const COST_SCAN_BUDGET_MS = 150_000
+const COST_SCAN_MS = 240_000
+let costBusy = false
+let costAt = 0
+
+/** Claude Code's configuration folder (where the chats' logs are): CLAUDE_CONFIG_DIR, else ~/.claude. */
+async function claudeDir($: $): Promise<string | undefined> {
+  const given = await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)
+  const home = (await $.env.get('USERPROFILE').catch(() => undefined)) ?? (await $.env.get('HOME').catch(() => undefined))
+  const dir = given ?? (home ? `${home}/.claude` : undefined)
+
+  return dir?.replace(/\\/g, '/').replace(/\/$/, '')
+}
+
+/** Kadran's maliyet.json (beside its ajanlar.json, else in its data folder); read only. */
+async function readKadranCost($: $): Promise<KadranCost | undefined> {
+  const dirs: string[] = []
+  if (cvFile) dirs.push(cvFile.slice(0, cvFile.lastIndexOf('/')))
+  const base = await $.env.get('LOCALAPPDATA').catch(() => undefined)
+  const given = await $.env.get('KADRAN_DIZINI').catch(() => undefined)
+  if (given) dirs.push(given.replace(/\\/g, '/'))
+  if (base) dirs.push(`${base.replace(/\\/g, '/').replace(/\/$/, '')}/Kadran`, `${base.replace(/\\/g, '/').replace(/\/$/, '')}/Cetvel`)
+  for (const d of dirs) {
+    const text = await $.fs.read(`${d}/maliyet.json`).catch(() => undefined)
+    if (typeof text === 'string') {
+      const k = parseKadranCost(text)
+      if (k) return k
+    }
+  }
+
+  return undefined
+}
+
+/**
+ * Refreshes the cost panel: Kadran's file first (today and the month), then the scanner (the week, this chat, and
+ * today and the month when Kadran has none). One scan at a time, seldom; a missing node or a failed scan leaves
+ * what Kadran gave and says so ("failed").
+ */
+async function syncCosts($: $, force = false): Promise<void> {
+  if (costBusy) return
+  const now = await $.clock.now()
+  if (!force && costAt > 0 && now - costAt < COST_EVERY_MS) return
+  costBusy = true
+  costAt = now
+  try {
+    const kadran = await readKadranCost($)
+    const dir = await claudeDir($)
+    const sid = await chatOf($)
+    const usage = await read($, usageA)
+    const weekResetsAt = usage.limits.find(l => l.kind === 'seven_day')?.resetsAt
+    const b = boundsOf(now, weekResetsAt)
+    let scan: ReturnType<typeof parseScan>
+    let failed = false
+    if (dir) {
+      await update($, costsA, c => ({ ...c, scanning: true }))
+      try {
+        const r = await $.process.run(
+          ['node', '--max-old-space-size=768', `${$.plugin.root.replace(/\\/g, '/')}/scripts/maliyet-tara.mjs`, '--max-ms', String(COST_SCAN_BUDGET_MS), '--root', `${dir}/projects`, '--cache', `${dir}/plugins/data/piksel-ofis/maliyet-onbellek.json`, '--day', String(b.day), '--week', String(b.week), '--month', String(b.month), '--session', sid],
+          { timeoutMs: COST_SCAN_MS },
+        )
+        scan = r.exitCode === 0 ? parseScan(r.stdout) : undefined
+        failed = scan === undefined
+      } catch {
+        failed = true
+      }
+    } else failed = true
+    const costs: Costs = { ...combine({ scan, kadran, engineUsd: usage.usd, now: await $.clock.now(), ...(weekResetsAt ? { weekResetsAt } : {}) }), ...(failed ? { failed: true } : {}) }
+    await update($, costsA, () => costs)
+  } catch {
+    await update($, costsA, c => ({ ...c, scanning: false, failed: true })).catch(() => undefined)
+  } finally {
+    costBusy = false
   }
 }
 
@@ -882,6 +1119,8 @@ function workerId(agentId: string | undefined): string {
 }
 
 function schedule($: $): void {
+  // anything that changes the office is a sign of life: the background goes back to its own pace (see `gate`)
+  void $.clock.now().then(at => touch($, at)).catch(() => undefined)
   if (flushTimer) return
   flushTimer = $.clock.after(FLUSH_MS, () => {
     flushTimer = null
@@ -1445,15 +1684,16 @@ function endExternal($: $, id: string, isFailed: boolean): void {
  */
 function settleBackground($: $, tasks: ReadonlyArray<{ id: string; type?: string; status?: string }> | undefined): void {
   if (!Array.isArray(tasks)) return
-  const byId = new Map(tasks.map(t => [t.id, t]))
-  for (const t of tasks) if (!taskEnd(t.status)) liveTasks.add(t.id)
+  const byId = new Map(tasks.map(task => [task.id, task] as const))
+  for (const task of tasks) if (!taskEnd(task.status)) liveTasks.add(task.id)
   if (liveTasks.size > 400) for (const k of liveTasks) if (liveTasks.size > 300) liveTasks.delete(k)
   changeWorkers($, (list, now, emit, say) => {
     let changed = false
     const out = list.map(w => {
       if (!w.taskId || w.endedAt !== undefined || w.activity === 'leaving') return w
-      const t = byId.get(w.taskId)
-      const end = t ? taskEnd(t.status) : 'gone'
+      // (not `t`: that name is the translation)
+      const task = byId.get(w.taskId)
+      const end = task ? taskEnd(task.status) : 'gone'
       if (!end) return w
       const extra = w.task && w.task !== 'Dış görev' ? ` · ${clip(w.task, 40)}` : ''
       if (w.kind === 'external') holdCv(w, now)
@@ -1539,14 +1779,18 @@ async function refreshBreakdown($: $): Promise<void> {
   const now = await $.clock.now()
   const top = <T,>(list: readonly T[] | undefined, map: (x: T) => { name: string; tokens: number; note?: string }) =>
     (list ?? []).map(map).sort((a, z) => z.tokens - a.tokens).slice(0, 6)
-  const threshold = b.autoCompactThreshold
+  // over the model's window, as the top bar and the office's % read it (the breakdown's own is a smaller compaction
+  // window when one is set: two scales side by side)
+  const win = usage.context.window > 0 ? usage.context.window : b.maxTokens
+  engineAt = engineAtOf(b, win)
+  engineAtT = now
   const value: Breakdown = {
     at: now,
     total: b.totalTokens,
-    max: b.maxTokens,
-    pct: b.percentage,
+    max: win,
+    pct: (100 * b.totalTokens) / Math.max(1, win),
     model: b.model,
-    autocompact: threshold === undefined ? undefined : threshold > 100 ? (100 * threshold) / Math.max(1, b.maxTokens) : threshold,
+    autocompact: engineAt,
     categories: b.categories.map(c => ({ name: c.name, tokens: c.tokens, color: c.color, kind: c.kind })),
     memory: top(b.memoryFiles, f => ({ name: baseName(f.path), tokens: f.tokens, note: f.type })),
     mcp: top(b.mcpTools, t => ({ name: t.name.split('__').slice(-1)[0] ?? t.name, tokens: t.tokens, note: t.serverName })),
@@ -1562,6 +1806,7 @@ async function refreshBreakdown($: $): Promise<void> {
 /** Keeps the team in step with the engine's own agent list, and walks finished workers out. */
 async function tick($: $): Promise<void> {
   const now = await $.clock.now()
+  trimMemory()
   // a loop that streamed since the last tick is alive (#44 counts silence from its last sign)
   for (const [id, n] of pulse) {
     if (pulseSeen.get(id) === n) continue
@@ -1575,6 +1820,8 @@ async function tick($: $): Promise<void> {
     agents = []
   }
   const list = await read($, workersA)
+  // a desk still at work, or Claude answering, is use: the background keeps its own pace while the team works
+  if (list.some(w => w.id !== 'boss' && w.endedAt === undefined && w.activity !== 'leaving') || (await read($, turnA)).active) touch($, now)
   const known = new Set(list.map(w => w.id))
   for (const [id, at] of gone) if (now - at > GONE_MS) gone.delete(id)
   for (const a of agents) {
@@ -1662,6 +1909,8 @@ async function tick($: $): Promise<void> {
         seenModel.delete(pruned.id)
         thinking.delete(pruned.id)
         repeatTrack.delete(pruned.id)
+        openCalls.delete(pruned.id)
+        summaries.delete(pruned.id)
         resetErrs(pruned.id)
         continue
       }
@@ -1799,16 +2048,22 @@ function stepEnded($: $, id: string, result: { stopReason?: string | null; usage
 const CV_POLL_MS = 3000
 // no fresh write for this long: Cetvel has stopped, its desks are let go
 const CV_STALE_MS = 90_000
+const CV_MAX_BYTES = 2_000_000
 // a shell call of this chat and Cetvel's agent this close in time are one run: one desk
 const CV_TWIN_MS = 120_000
 // at most this many desks from Cetvel at once
 const CV_MAX = 16
 // a Cetvel agent the office has not seated is seated only while it is at work: one quiet this long is not
-const CV_FRESH_MS = 10 * 60_000
+const CV_FRESH_MS = 3 * 60_000
+// a Codex log that changed is read again after this long at most; one bigger than this is not read (the engine reads at most 4 MiB)
+const CX_REREAD_MS = 8000
+const CX_READ_MAX = 3_500_000
 let cvFile: string | null | undefined
 let cvMtime = 0
 let cvSeq = -1
 let cvFresh = 0
+// the session id changed (/clear, resume): the next snapshot is applied even with the same sequence number
+let cvReapply = false
 // What was last applied for each Cetvel agent (unchanged agents are left alone), its tool errors, and the
 // last event its desk saw. They are written once the change is stored (update may run a change again).
 const cvSeen = new Map<string, string>()
@@ -1914,9 +2169,9 @@ function cvHire(list: readonly Worker[], a: CvAgent, now: number, emit: Emit, sa
 /** A Cetvel agent's state on its desk: model and effort, at work (its activity as a prop), waiting, stalled, or ended. */
 function cvApply(w: Worker, a: CvAgent, now: number, emit: Emit, say: Say, list: readonly Worker[], errors: number | undefined): Worker {
   let next = withModel(w, { model: a.model, effort: a.effort, from: 'cetvel', at: now }) ?? w
-  // Cetvel's own desk: its platform may be known only later
+  // Cetvel's own desk wears its platform's look (a desk kept from an older version that went by the model takes it back)
   const via = cvViaOf(a)
-  if (next.id.startsWith('cv:') && a.model && via !== next.via) {
+  if (next.id.startsWith('cv:') && via !== next.via) {
     next = { ...next, color: MASCOT_INFO[mascotFor({ id: next.id, model: a.model, via, kind: 'external' })].accent }
     if (via) next.via = via
     else delete next.via
@@ -2016,7 +2271,7 @@ function cetvelChange(snap: CvSnapshot): { change: WorkerChange; written: () => 
       return a.lastAt > hold
     }
     // the agents still to be seated that a shell desk could be
-    const rivals = snap.agents.filter(a => a.depth === 0 && !all.some(w => w.cv === a.id && w.activity !== 'leaving') && mayHire(a))
+    const rivals = snap.agents.filter(a => a.depth === 0 && !all.some(w => w.cv === a.id && w.activity !== 'leaving') && mayHire(a) && !foreignRun(a))
     // parents first, so a subagent finds its parent's desk
     const agents = snap.agents.slice().sort((x, y) => x.depth - y.depth || (x.startedAt ?? x.lastAt) - (y.startedAt ?? y.lastAt))
     for (const a of agents) {
@@ -2034,11 +2289,17 @@ function cetvelChange(snap: CvSnapshot): { change: WorkerChange; written: () => 
       if (at >= 0 && cvSeen.get(a.id) === key) continue
       if (at < 0) {
         if (!mayHire(a)) continue
+        // another chat's run (its host is another process, or its call matches that chat's better) is no desk here, not even a twin
+        if (foreignRun(a)) continue
         const twin = shellTwin(all, a, rivals)
         if (twin >= 0) {
           all[twin] = { ...(all[twin] as Worker), cv: a.id }
           at = twin
         } else {
+          // a run a Claude chat started is that chat's own: it sits down only through its shell call (another chat's run is no desk here)
+          // (one this chat's own host launched, a swarm or a script's codex, has no shell call to sit through: it sits here)
+          if (a.claimed && !isMine(a, ownHost)) continue
+          if (unplaced(a, now)) continue
           if (seats >= CV_MAX) continue
           const w = cvHire(all, a, now, emit, say)
           all = all.concat(w)
@@ -2100,40 +2361,509 @@ function cetvelGone($: $): void {
   })
 }
 
-/** Looks at Cetvel's file: read only when its time changed, applied only when its content did. */
-async function pollCetvel($: $): Promise<void> {
-  if (cvFile === undefined) {
-    const base = await $.env.get('LOCALAPPDATA').catch(() => undefined)
-    cvFile = base ? `${base.replace(/\\/g, '/').replace(/\/$/, '')}/Cetvel/ajanlar.json` : null
+// Kadran's snapshot as last read (seatable agents only); empty while its file is missing, broken or stale
+let cvKadran: CvAgent[] = []
+let cvKadranFresh = false
+// whose runs these are (sahiplik.ts): the process id of this chat's Claude host, this chat's own shell calls that
+// start outside runs, the other chats' records of theirs, and what is remembered of the runs a Claude host launched
+let ownHost: number | undefined
+let ownHostAsked = false
+let ownMine: Own[] = []
+let ownMineLoaded = false
+let ownOthers: Own[] = []
+let ownReadAt = 0
+const ownCache: OwnCache = new Map()
+const claimMemo: ClaimMemo = new Map()
+/** Another chat's run: no desk here. */
+const foreignRun = (a: CvAgent): boolean => isForeign(a, ownMine, ownOthers, ownHost)
+/**
+ * A new run is whose it is only once a process look has seen it (the look is where its host shows): a rollout or a
+ * Kadran line is there before that, and a desk seated too soon could be another chat's. It waits for a look, at most this long.
+ */
+const PLACE_MS = 16_000
+const unplaced = (a: CvAgent, now: number): boolean => ownHost !== undefined && !a.claimed && a.depth === 0 && now < (a.startedAt ?? a.lastAt) + PLACE_MS
+// the agents read from Codex's own session logs
+let cvSig = ''
+// (`read`: the file's time when it was last read; the desk's state follows the file's time of the moment)
+const cxCache = new Map<string, { read: number; at: number; session?: CodexSession }>()
+let cxRoot: string | null | undefined
+
+/** Where Kadran keeps ajanlar.json: Kadran first, then Cetvel (the old name, now a junction to it). */
+async function cvFileOf($: $): Promise<string | null> {
+  if (cvFile) {
+    const still = await $.fs.stat(cvFile).catch(() => undefined)
+    if (still && still.kind === 'file') return cvFile
   }
-  if (!cvFile) return
+  const dirs: string[] = []
+  const add = (d: string | undefined) => {
+    if (d) dirs.push(d.replace(/\\/g, '/').replace(/\/$/, ''))
+  }
+  add(await $.env.get('KADRAN_DIZINI').catch(() => undefined))
+  const base = await $.env.get('LOCALAPPDATA').catch(() => undefined)
+  if (base) add(`${base}/Kadran`)
+  add(await $.env.get('CETVEL_DIZINI').catch(() => undefined))
+  if (base) add(`${base}/Cetvel`)
+  for (const d of dirs) {
+    const f = `${d}/ajanlar.json`
+    const st = await $.fs.stat(f).catch(() => undefined)
+    if (st && st.kind === 'file') {
+      cvFile = f
+      cvMtime = 0
+      return f
+    }
+  }
+  // nothing there: the first spelling is where it will appear
+  cvFile = undefined
+
+  return null
+}
+
+/** Codex's own session logs: the sessions written to lately, as agents. Only structure fields are read (codex.ts). */
+async function scanCodex($: $, now: number): Promise<CvAgent[]> {
+  if (cxRoot === undefined) {
+    const given = await $.env.get('CODEX_HOME').catch(() => undefined)
+    const home = (await $.env.get('USERPROFILE').catch(() => undefined)) ?? (await $.env.get('HOME').catch(() => undefined))
+    const slash = (x: string) => x.replace(/\\/g, '/').replace(/\/$/, '')
+    cxRoot = given ? `${slash(given)}/sessions` : home ? `${slash(home)}/.codex/sessions` : null
+  }
+  if (!cxRoot) return []
+  const out: CvAgent[] = []
+  const seen = new Set<string>()
+  for (const day of dayFolders(now)) {
+    const entries = await $.fs.list(`${cxRoot}/${day}`).catch(() => undefined)
+    if (!entries) continue
+    for (const e of entries) {
+      if (e.kind !== 'file' || now - e.mtimeMs > CX_LIST_MS) continue
+      const id = rolloutId(e.name)
+      if (!id) continue
+      const key = `${day}/${e.name}`
+      seen.add(key)
+      let c = cxCache.get(key)
+      // a changed file is read again at most every few seconds (a log of a long turn is a few MB)
+      if (!c || (c.read !== e.mtimeMs && now - c.at >= CX_REREAD_MS)) {
+        let session: CodexSession | undefined = c?.session
+        if (e.size <= CX_READ_MAX) {
+          const text = await $.fs.read(`${cxRoot}/${day}/${e.name}`).catch(() => undefined)
+          if (typeof text === 'string') session = readRollout(text, id)
+        }
+        // too big to read (the engine reads at most 4 MiB), or unreadable: its name says who it is, the file's time when
+        if (!session) {
+          // (Codex's own configured model and effort stand in for what the log could not tell)
+          const cfg = codexCfg.get('')
+          session = { id, source: 'other', depth: 0, name: '', open: now - e.mtimeMs <= CX_WORK_MS, tools: 0, ...(cfg?.model ? { model: cfg.model } : {}), ...(cfg?.effort ? { effort: cfg.effort } : {}) }
+        }
+        c = { read: e.mtimeMs, at: now, session }
+        cxCache.set(key, c)
+      }
+      if (!c.session) continue
+      const one = codexAgent(c.session, e.mtimeMs, now)
+      if (one) out.push(one)
+    }
+  }
+  for (const k of cxCache.keys()) if (!seen.has(k)) cxCache.delete(k)
+
+  return out
+}
+
+// —— runs that leave no file: the process list (codex exec, even --ephemeral; agy -p) and the Antigravity conversation files ——
+const PROC_EVERY_MS = 8000
+const PROC_SHARE_MS = 7000
+// the look stops at 15 s (it takes 50 ms to 8 s); a claim on the shared file stands a little longer than that
+const PROC_TIMEOUT_MS = 15_000
+const PROC_CLAIM_MS = 20_000
+const PROC_STALE_MS = 60_000
+const AG_EVERY_MS = 5000
+let procBusy = false
+let procAt = 0
+let procGoodAt = 0
+let procFailUntil = 0
+// a slow look (a loaded machine) is not repeated sooner than twice its own time
+let procEvery = PROC_EVERY_MS
+let procIsWin: boolean | undefined
+// the watched processes PowerShell last read (tasklist's signature) and what it found in them
+let procSig: string | undefined
+let procSigRows: ProcRow[] | undefined
+let procList: CvAgent[] = []
+const procTrack = newTrack()
+let agAt = 0
+let agList: CvAgent[] = []
+
+/** Claims the look in the shared file (write, read back): false when another chat holds a fresh claim or wins the write. */
+async function claimLook($: $, file: string, now: number): Promise<boolean> {
+  try {
+    const me = await chatOf($)
+    const text = String((await $.fs.read(file).catch(() => '')) ?? '')
+    const held = claimOf(text, now, PROC_CLAIM_MS)
+    if (held && held.by !== me) return false
+    await $.fs.write(file, withClaim(text, me, now))
+    const back = claimOf(String((await $.fs.read(file).catch(() => '')) ?? ''), now, PROC_CLAIM_MS)
+
+    return !back || back.by === me
+  } catch {
+    // a file that cannot be written: the look goes on without a claim (the 7 s share still spares most of them)
+    return true
+  }
+}
+
+/**
+ * Looks at the process list, seldom, in the background: the answer is shared between chats through one small file
+ * (the runs found, never a command line), so many chats cost one look. A failed look keeps the last answer for a
+ * minute, then lets go of it.
+ */
+async function refreshProcesses($: $, now: number): Promise<void> {
+  // (the process list is a PowerShell start: with nobody about it is looked at 2, 4 times less often, never less than every 32 s)
+  if (procBusy || now < procFailUntil || now - procAt < procEvery * Math.min(4, stretch(now - lastActiveAt))) return
+  procBusy = true
+  procAt = now
+  try {
+    if (procIsWin === undefined) procIsWin = /windows/i.test((await $.env.get('OS').catch(() => undefined)) ?? '')
+    if (!procIsWin) return
+    const dir = await claudeDir($)
+    const file = dir ? `${dir}/plugins/data/piksel-ofis/surec.json` : undefined
+    const shared = file ? readSharedProcs(String((await $.fs.read(file).catch(() => '')) ?? ''), now, PROC_SHARE_MS) : undefined
+    let found = shared
+    if (!found) {
+      // one look at a time across every chat: a fresh claim in the shared file is another chat's look under way
+      if (file && !(await claimLook($, file, now))) return
+      // tasklist first: nothing of ours running, or the very processes PowerShell already read, no PowerShell at all
+      const quick = await Promise.all(TASKLIST_LOOKS.map(argv => $.process.run(argv, { timeoutMs: 5000 }))).catch(() => undefined)
+      const sig = quick && quick.every(q => q.exitCode === 0) ? watchedSig(quick.map(q => q.stdout).join('\n')) : undefined
+      if (sig === '') found = []
+      else if (sig !== undefined && sig === procSig && procSigRows) found = agentsOfProcesses(procSigRows, await $.clock.now())
+      else {
+        const r = await $.process.run(PROCESS_ARGV, { timeoutMs: PROC_TIMEOUT_MS })
+        if (r.exitCode !== 0) throw new Error('process list')
+        const rows = readProcessRows(r.stdout)
+        found = agentsOfProcesses(rows, await $.clock.now())
+        procSig = sig
+        procSigRows = rows
+      }
+      const at = await $.clock.now()
+      procEvery = Math.min(60_000, Math.max(PROC_EVERY_MS, (at - now) * 2))
+      if (file) await $.fs.write(file, JSON.stringify({ at, agents: found })).catch(() => undefined)
+    }
+    procGoodAt = now
+    procList = trackProcesses(procTrack, found, await $.clock.now())
+  } catch {
+    procFailUntil = now + 30_000
+    if (now - procGoodAt > PROC_STALE_MS) {
+      procList = []
+      procTrack.live.clear()
+      procTrack.gone.clear()
+    }
+  } finally {
+    procBusy = false
+  }
+}
+
+/** The Antigravity conversations being written to (files' last-write times only), seldom. */
+async function scanAntigravity($: $, now: number): Promise<CvAgent[]> {
+  if (now - agAt < AG_EVERY_MS) return agList
+  agAt = now
+  const home = (await $.env.get('USERPROFILE').catch(() => undefined)) ?? (await $.env.get('HOME').catch(() => undefined))
+  if (!home) return (agList = [])
+  const root = home.replace(/[\\]/g, '/').replace(/[/]$/, '')
+  const one = async (sub: string) => ((await $.fs.list(`${root}/.gemini/${sub}/conversations`).catch(() => [])) as Array<{ name: string; kind: string; mtimeMs: number }>).filter(e => e.kind === 'file')
+  const printRuns = procList.filter(a => a.platform === 'antigravity' && a.status === 'calisiyor').length
+  agList = agentsOfConversations(await one('antigravity'), await one('antigravity-cli'), printRuns, now)
+
+  return agList
+}
+
+/** Codex's own configured model and effort stand in for what a `codex exec` run without -m did not say. */
+function withCodexConfig(list: readonly CvAgent[]): CvAgent[] {
+  const cfg = codexCfg.get('')
+  if (!cfg) return list.slice()
+
+  return list.map(a => (a.platform === 'codex' && !a.model && cfg.model ? { ...a, model: cfg.model, ...(a.effort || !cfg.effort ? {} : { effort: cfg.effort }) } : a))
+}
+
+/**
+ * Whose outside runs these are (sahiplik.ts): this chat's host process (asked once; none found, or no PowerShell,
+ * leaves only the book to decide), this chat's own records from before a reload, and the other chats' records (a few
+ * small files, read at most every couple of seconds).
+ */
+async function refreshOwn($: $, now: number): Promise<void> {
+  if (!ownHostAsked) {
+    ownHostAsked = true
+    try {
+      if (procIsWin === undefined) procIsWin = /windows/i.test((await $.env.get('OS').catch(() => undefined)) ?? '')
+      if (procIsWin) {
+        const r = await $.process.run(HOST_ARGV, { timeoutMs: PROC_TIMEOUT_MS })
+        if (r.exitCode === 0) ownHost = readHostPid(r.stdout)
+      }
+    } catch {
+      ownHost = undefined
+    }
+  }
+  const dir = await ownDir($)
+  if (!dir) return
+  if (!ownMineLoaded) {
+    ownMineLoaded = true
+    const text = await $.fs.read(`${dir}/${ownFileName(await chatOf($))}`).catch(() => '')
+    ownMine = pruneOwn(ownMine.concat(parseOwn(String(text ?? ''))), now)
+  }
+  if (now - ownReadAt < OWN_READ_MS) return
+  ownReadAt = now
+  ownOthers = await loadOthers($, dir, await chatOf($), now, ownCache).catch(() => ownOthers)
+}
+
+/** A shell call of this chat that starts an outside run: when and which platform go in this chat's file (never the command). */
+async function noteOwnCall($: $, ext: { cli: string; profile?: string }): Promise<void> {
+  const v = viaOfCall(ext)
+  if (!v) return
   const now = await $.clock.now()
-  const stat = await $.fs.stat(cvFile).catch(() => undefined)
-  if (!stat || stat.kind !== 'file') {
-    if (cvSeq >= 0) {
+  ownMine = pruneOwn(ownMine.concat({ v, t: now }), now)
+  const dir = await ownDir($)
+  if (dir) await saveOwn($, dir, await chatOf($), ownMine)
+}
+
+/** Looks at Kadran's file (read only when its time changed) and Codex's own logs: applied only when the result changed. */
+async function pollCetvel($: $): Promise<void> {
+  const now = await $.clock.now()
+  const file = await cvFileOf($)
+  let seq = cvSeq
+  if (!file) {
+    cvKadran = []
+    cvFresh = 0
+    cvMtime = 0
+    seq = -1
+  } else {
+    const stat = await $.fs.stat(file).catch(() => undefined)
+    if (stat && stat.kind === 'file' && stat.mtimeMs !== cvMtime) {
+      cvMtime = stat.mtimeMs
+      // (a file past 2 MB is no snapshot of a few dozen runs: it is not read into memory at all)
+      const snap = stat.size <= CV_MAX_BYTES ? readSnapshot(String(await $.fs.read(file).catch(() => ''))) : undefined
+      // half written or another format: wait for the next write
+      if (snap) {
+        cvFresh = Math.max(snap.at, stat.mtimeMs)
+        // the Claude loops of other chats are not this chat's team
+        cvKadran = snap.agents.filter(isSeatable)
+        seq = snap.seq
+      }
+    }
+  }
+  // no fresh write for a while: Kadran has stopped, its desks are let go
+  cvKadranFresh = file !== null && cvFresh > 0 && now - cvFresh <= CV_STALE_MS
+  if (!cvKadranFresh) cvKadran = []
+  await refreshOwn($, now).catch(() => undefined)
+  const seenRollouts = await scanCodex($, now).catch(() => [] as CvAgent[])
+  void refreshProcesses($, now).catch(() => undefined)
+  // a run a Claude host launched is that host's whichever way it is seen (its process, a rollout, Kadran's list, a
+  // conversation file): the process alone knows its host, so its claim and host are carried to the others
+  const seenProcs = withCodexConfig(procList)
+  // (with no host known for this chat a claim says nothing of whose it is: the runs stay as they were seen)
+  const carry = (list: readonly CvAgent[]): CvAgent[] => (ownHost === undefined ? list.slice() : carryClaim(list, seenProcs, claimMemo, now))
+  const kadran = carry(cvKadran)
+  const rollouts = carry(seenRollouts)
+  // a run Kadran or a rollout already lists is that one's, not seated twice
+  const rich = kadran.concat(rollouts)
+  const procs = dropDuplicated(seenProcs, rich)
+  const conversations = carry(dropDuplicated(await scanAntigravity($, now).catch(() => [] as CvAgent[]), rich))
+  const own = [...rollouts, ...procs, ...conversations]
+  const have = cvKadranFresh || own.length > 0
+  if (!have) {
+    if (cvSeq >= 0 || cvSig !== '') {
       cvSeq = -1
+      cvSig = ''
       cvMtime = 0
       cetvelGone($)
     }
     return
   }
-  if (stat.mtimeMs !== cvMtime) {
-    cvMtime = stat.mtimeMs
-    const snap = readSnapshot(String(await $.fs.read(cvFile).catch(() => '')))
-    // half written or another format: wait for the next write
-    if (!snap) return
-    cvFresh = Math.max(snap.at, stat.mtimeMs)
-    if (now - cvFresh <= CV_STALE_MS && snap.seq !== cvSeq) {
-      cvSeq = snap.seq
-      cvLive = new Set(snap.agents.filter(a => !isFinished(a.status)).map(a => a.id))
-      const { change, written } = cetvelChange(snap)
-      changeWorkers($, change, written)
+  const agents = mergeAgents(kadran, own)
+  // (whose a run is can change with nothing else changing: a claim, a host, a record of another chat's call)
+  const whose = `${agents.map(a => (a.claimed ? `${a.id}:${a.host ?? 0}` : '')).join(',')}|${ownHost ?? 0}|${ownOthers.length}:${ownOthers[ownOthers.length - 1]?.t ?? 0}|${ownMine.length}`
+  // a run waiting for a look to place it: the look is asked for now, and the agents are weighed again as the wait runs out
+  const waiting = agents.some(a => unplaced(a, now))
+  if (waiting) procAt = 0
+  const sig = `${cvKadranFresh ? seq : -1}|${own.map(cvKey).join(';')}|${whose}|${waiting ? Math.floor(now / 4000) : ''}`
+  if (sig === cvSig) return
+  cvSig = sig
+  cvSeq = Math.max(seq, 0)
+  cvLive = new Set(agents.filter(a => !isFinished(a.status)).map(a => a.id))
+  const { change, written } = cetvelChange({ at: now, seq: cvSeq, agents })
+  changeWorkers($, change, written)
+}
+
+// —— the resource guard: what runs in the background stretches when nobody is looking, and what is kept is bounded ——
+// Every recurring job hangs on ONE adaptive timer (`startLoops`): it wakes every second while the office is in use,
+// then every 2 and 4 seconds as it stays idle, and `gate` lets each job's work run only as often as its own period
+// x 1, 2, 4, 8 allows by how long nobody did anything (kaynak.ts). A sign of life (a change in the office, a desk
+// still at work, a pane drawn) puts every period back, and wakes the timer within a second.
+const LOOP_PERIODS = {
+  tick: 2000,
+  // outside agents (Kadran, Codex, Antigravity): looked for every 2 s whatever the idleness (a stat and a few listings,
+  // so a desk shows within 3 s of Kadran writing it); the costly part, the process list, stretches on its own
+  // (refreshProcesses)
+  cetvel: [2000, 1],
+  paint: 1000,
+  auto: [3000, 4],
+  theme: [4000, 4],
+  daily: 60_000,
+  costs: COST_EVERY_MS,
+} as const
+const gate = makeGate(LOOP_PERIODS)
+let lastActiveAt = 0
+// when the pane was last drawn: a pane nobody has drawn for this long is taken for hidden (paint slows to a quarter)
+let paneSeenAt = 0
+const PANE_HIDDEN_MS = 120_000
+let loopTimers: Array<{ cancel: () => void }> = []
+let master: { cancel: () => void } | undefined
+let masterDueAt = 0
+// bumped by every start: a wake from an older start never arms the timer again
+let loopGen = 0
+
+/** Something happened in the office: the background goes back to its own pace, and a sleeping timer is woken. */
+function touch($: $, at: number): void {
+  if (at > lastActiveAt) lastActiveAt = at
+  if (master && masterDueAt - at > 1500) {
+    masterDueAt = at + 1000
+    armMaster($, 1000, loopGen)
+  }
+}
+
+function armMaster($: $, delayMs: number, gen: number): void {
+  try {
+    master?.cancel()
+  } catch {
+    // already fired
+  }
+  try {
+    master = $.clock.after(delayMs, () => void runMaster($, gen).catch(() => undefined))
+  } catch {
+    master = undefined
+  }
+}
+
+const JOBS = ['tick', 'cetvel', 'paint', 'auto', 'theme', 'daily', 'costs'] as const satisfies ReadonlyArray<keyof typeof LOOP_PERIODS>
+
+/** One job's work (each a named function called out in the open: the engine reads which `$` calls a hook makes). */
+function runJob($: $, name: (typeof JOBS)[number]): Promise<unknown> | void {
+  switch (name) {
+    case 'tick':
+      return tick($)
+    // Cetvel's outside agents (Codex, Antigravity and their subagents), when its file is there
+    case 'cetvel':
+      return pollCetvel($)
+    case 'paint':
+      return paint($)
+    case 'auto':
+      return syncAuto($)
+    case 'theme':
+      // (the band's forecast rides on the same slow beat: a small file read)
+      return Promise.all([syncTheme($), syncBandPace($)]).then(() => undefined)
+    case 'daily':
+      return syncDaily($)
+    case 'costs':
+      return syncCosts($)
+  }
+}
+async function runMaster($: $, gen: number): Promise<void> {
+  let wait = 1000
+  try {
+    const at = await $.clock.now()
+    const idle = at - lastActiveAt
+    const isHidden = paneSeenAt === 0 || at - paneSeenAt > PANE_HIDDEN_MS
+    for (const job of JOBS) {
+      if (!gate.due(job, at, idle, job === 'paint' && isHidden)) continue
+      void Promise.resolve(runJob($, job)).catch(() => undefined)
+    }
+    wait = 1000 * Math.min(4, stretch(idle))
+    masterDueAt = at + wait
+  } finally {
+    if (gen === loopGen) armMaster($, wait, gen)
+  }
+}
+
+function stopLoops(): void {
+  loopGen++
+  for (const t of [...loopTimers, ...(master ? [master] : [])]) {
+    try {
+      t.cancel()
+    } catch {
+      // already stopped
     }
   }
-  if (cvSeq >= 0 && now - cvFresh > CV_STALE_MS) {
-    cvSeq = -1
-    cetvelGone($)
+  loopTimers = []
+  master = undefined
+  masterDueAt = 0
+}
+
+function startLoops($: $): void {
+  stopLoops()
+  gate.reset()
+  armMaster($, 1000, loopGen)
+  masterDueAt = 0
+  // memory and disk housekeeping: cheap when there is nothing to do (each folder's mark keeps the sweep to a day)
+  try {
+    loopTimers.push($.clock.every(30 * MIN, () => void housekeeping($).catch(() => undefined)))
+  } catch {
+    // the next start tries again
   }
+}
+/** The maps that fill as the office works, each kept to its newest entries (insertion order = age). */
+function trimMemory(): void {
+  for (const m of [repeatTrack, toolErrRing, failStreak, seenToolFail, currentTool, summaries, seenModel, learned, wfHints, gone, extGroups, wfRuns, openCalls, signAt, pulse, pulseSeen, callStart, dayBase, cvSeen, cvErrors, cvLast, cvHold] as Array<Map<string, unknown>>) capMap(m, 600)
+  capMap(thinking, 100)
+  capMap(cxCache, 200)
+  capMap(codexCfg, 20)
+  capSet(warned, 200)
+  capSet(liveTasks, 600)
+}
+
+/** Rotation: the shared auto-compact folder (with the band) and this office's own data folder. */
+const OWN_RULES: readonly SweepRule[] = [
+  // a half-written file a dead process left behind (the cost cache is replaced through one)
+  { match: /\.tmp$/, maxAgeMs: HOUR },
+  // the cost scan's lock: a scan never runs longer than 12 minutes
+  { match: /\.kilit$/, maxAgeMs: 15 * MIN },
+  // a chat's book of the outside runs it started (its records expire in 20 minutes; the file of a chat long gone goes)
+  { match: /^sahiplik\.[\w.-]+\.json$/, maxAgeMs: 24 * HOUR },
+]
+let ownDirCache: string | undefined
+async function ownDir($: $): Promise<string | undefined> {
+  if (ownDirCache) return ownDirCache
+  const dir = await claudeDir($)
+  ownDirCache = dir ? `${dir}/plugins/data/piksel-ofis` : undefined
+
+  return ownDirCache
+}
+
+async function housekeeping($: $): Promise<void> {
+  const now = await $.clock.now()
+  trimMemory()
+  // (a desk still at work, or Claude answering, is use: the office never stretches its pace over a team at work)
+  await sweepShared($, now, await chatOf($))
+  const dir = await ownDir($)
+  if (dir) await sweepIfDue($, dir, OWN_RULES, now)
+}
+
+let healthCache: { at: number; lang: string; text: string } | undefined
+/** The settings' "Kaynak kullanımı" line: files and bytes in the folders the office writes to, and the last cleanup. */
+async function resourceLine($: $, now: number): Promise<string> {
+  if (healthCache && healthCache.lang === getLang() && now - healthCache.at < 20_000) return healthCache.text
+  let text = ''
+  try {
+    const dir = await ownDir($)
+    const own = dir ? await healthOf($, [dir]) : undefined
+    const shared = await sharedHealth($)
+    const parts = [own, shared].filter((h): h is Health => h !== undefined)
+    const lastAt = parts.reduce<number | undefined>((m, h) => (h.lastAt !== undefined && (m === undefined || h.lastAt > m) ? h.lastAt : m), undefined)
+    const sum: Health = {
+      files: parts.reduce((s, h) => s + h.files, 0),
+      bytes: parts.reduce((s, h) => s + h.bytes, 0),
+      removed: parts.reduce((s, h) => s + h.removed, 0),
+      freed: parts.reduce((s, h) => s + h.freed, 0),
+      ...(lastAt !== undefined ? { lastAt } : {}),
+    }
+    text = healthLine(sum, getLang(), now)
+  } catch {
+    text = ''
+  }
+  healthCache = { at: now, lang: getLang(), text }
+
+  return text
 }
 
 export const register: Register = (on, options) => {
@@ -2146,20 +2876,20 @@ export const register: Register = (on, options) => {
     changeWorkers($, (list, at) => list.map(w => ({ ...w, act: clearLoops(w.act, 'api', at, true).state })))
     await update($, statsA, s => (s.sessionStart ? s : { ...s, sessionStart: now }))
     await $.command.register({ name: 'ofis', description: 'Piksel Ofis panelini açar: canlı piksel ofis, ekip, akış ve bağlam.' })
-    $.clock.every(2000, () => void tick($).catch(() => undefined))
-    // Cetvel's outside agents (Codex, Antigravity and their subagents), when its file is there
-    $.clock.every(CV_POLL_MS, () => void pollCetvel($).catch(() => undefined))
+    touch($, now)
+    // every recurring job on one adaptive timer, made afresh (a second `session.start`, a /clear, never doubles them)
+    startLoops($)
     $.clock.after(500, () => void pollCetvel($).catch(() => undefined))
-    $.clock.every(1000, () => void paint($).catch(() => undefined))
     // the auto compact setting may change from kota-bandi's band; the theme from the app
     await syncAuto($).catch(() => undefined)
     await syncTheme($)
     // codex's own config: the model and effort of a `codex exec` run without -m
     void loadCodexCfg($).catch(() => undefined)
-    $.clock.every(3000, () => void syncAuto($).catch(() => undefined))
-    $.clock.every(4000, () => void syncTheme($))
-    $.clock.every(60_000, () => void syncDaily($).catch(() => undefined))
+    // the cost panel: a first look soon after the start, then seldom (the scan runs in a child process)
+    $.clock.after(4000, () => void syncCosts($, true).catch(() => undefined))
     $.clock.after(3000, () => void syncDaily($).catch(() => undefined))
+    // the daily rotation of what the office keeps on disk, a little after the opening
+    $.clock.after(40_000 + Math.floor(Math.random() * 20_000), () => void housekeeping($).catch(() => undefined))
     const surfaces = await $.session.surfaces()
     if (options.otomatikAc !== false && surfaces.some(s => s === 'desktop' || s === 'vscode')) {
       void $.ui.open({ id: PANE, title: TITLE })
@@ -2278,6 +3008,8 @@ export const register: Register = (on, options) => {
     const isShell = tool === 'Bash' || tool === 'PowerShell'
     // a codex / gemini / agy run: an outside worker takes a desk for it (the command is never kept)
     const ext = isShell ? readExternal(typeof input.command === 'string' ? input.command : '') : undefined
+    // the call goes in this chat's book (platform and time only): another chat's office will not seat the run it starts
+    if (ext) void noteOwnCall($, ext).catch(() => undefined)
     const extId = `ext:${e.tool_use_id}`
     const description = typeof input.description === 'string' ? input.description : ''
     if (tool === 'SendMessage') {
@@ -3030,6 +3762,8 @@ export const register: Register = (on, options) => {
       await flush($)
     }
     const result = await next(e)
+    // a compaction by anyone (the engine, /compact, kota-bandi): the office's auto compact cools down after it
+    if (e.agentId === undefined && e.trigger !== 'precompute' && !(result && 'skip' in result && result.skip)) await compacted($)
     if (e.agentId === undefined) {
       patch($, 'boss', (w, at) => ({
         activity: 'idle',
@@ -3048,15 +3782,18 @@ export const register: Register = (on, options) => {
     const samples = e.rateLimits.length > 0 ? await syncSamples($, e.rateLimits.map(l => ({ kind: l.kind, pct: l.percentUsed, resetsAt: l.resetsAt })), now).catch(() => undefined) : undefined
     await update($, usageA, u => ({
       ...u,
-      ctxPct: e.context.percent ?? u.ctxPct,
+      // absent right after a compaction, until the next reply: never the old (high) % kept
+      ctxPct: e.context.percent,
       history: e.context.percent === undefined ? u.history : withHistory(u.history, e.context.percent),
-      ctxTokens: e.context.tokens ?? u.ctxTokens,
+      ctxTokens: e.context.tokens,
       ctxWindow: e.context.window,
       limits: e.rateLimits.length > 0 ? e.rateLimits.map(l => ({ kind: l.kind, pct: l.percentUsed, resetsAt: l.resetsAt })) : u.limits,
       usd: e.cost?.usd ?? u.usd,
       samples: samples ?? u.samples,
       at: now,
     }))
+    // measured afresh after a compaction: its % is the real one again
+    if (e.context.percent !== undefined) awaitsMeasure = false
     await watchAuto($, e.context.percent)
     const five = e.rateLimits.find(l => l.kind === 'five_hour')
     const week = e.rateLimits.find(l => l.kind === 'seven_day')
@@ -3141,6 +3878,15 @@ export const register: Register = (on, options) => {
     const els = $.ui.resolve(e)
     const { Box, Text, Button } = els
     const prefs = await read($, prefsA)
+    setLang(prefs.lang)
+    // drawn now: the pane is in view (the background goes back to its pace, the picture is brought up to date)
+    const seenAt = await $.clock.now()
+    const wasHidden = paneSeenAt === 0 || seenAt - paneSeenAt > PANE_HIDDEN_MS
+    paneSeenAt = seenAt
+    if (wasHidden) {
+      gate.reset()
+      void paint($).catch(() => undefined)
+    }
     const auto = await read($, autoA)
     const theme = e.surface === 'desktop' ? await read($, themeA) : 'dark'
     await read($, frameA)
@@ -3162,80 +3908,113 @@ export const register: Register = (on, options) => {
       if (next === 'baglam') void refreshBreakdown($).catch(() => undefined)
     }
     const tabs: Array<[Tab, string]> = [
-      ['ofis', 'Genel'],
-      ['ekip', `Ekip (${team.length})`],
-      ['baglam', 'Bağlam'],
+      ['ofis', tx('Genel', 'Office')],
+      ['ekip', `${tx('Ekip', 'Team')} (${team.length})`],
+      ['baglam', tx('Bağlam', 'Context')],
+      ['maliyet', tx('Maliyet', 'Cost')],
     ]
     // the controls: the views on one row; the settings fold out from "Ayarlar"
     const settingsOpen = prefs.settings === true
+    // (a few files' sizes, cached for 20 s; read only while the settings are open)
+    const healthText = settingsOpen ? await resourceLine($, now) : ''
     const toolbar = (
       <Box flexDirection="column" gap={1}>
-      <Box flexDirection="row" gap={1} alignItems="center">
+      <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
         {tabs.map(([t, label]) => (
           <Button key={`tab-${t}`} label={label} variant={tab === t ? 'primary' : 'secondary'} onPress={setTab(t)} />
         ))}
         <Text dimColor>│</Text>
-        <Button key="settings" label={settingsOpen ? 'Ayarlar ▴' : 'Ayarlar ▾'} variant={settingsOpen ? 'primary' : 'secondary'} onPress={() => void update($, prefsA, p => ({ ...p, settings: p.settings !== true }))} />
+        <Button key="settings" label={settingsOpen ? `${tx('Ayarlar', 'Settings')} ▴` : `${tx('Ayarlar', 'Settings')} ▾`} variant={settingsOpen ? 'primary' : 'secondary'} onPress={() => void update($, prefsA, p => ({ ...p, settings: p.settings !== true }))} />
       </Box>
       {settingsOpen ? (
       <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
         <Button
           key="auto"
-          label={auto.isOn ? `Oto-sıkıştırma: açık · %${auto.at}` : 'Oto-sıkıştırma: kapalı'}
+          label={auto.isOn ? `${tx('Oto-sıkıştırma: açık', 'Auto-compact: on')} · %${auto.at}` : tx('Oto-sıkıştırma: kapalı', 'Auto-compact: off')}
           variant={auto.isOn ? 'primary' : 'secondary'}
           onPress={() => void setAuto($, a => ({ ...a, isOn: !a.isOn }))}
         />
         {auto.isOn ? <Button key="autoDown" label="−5" onPress={() => void setAuto($, a => ({ ...a, at: a.at - AT_STEP }))} /> : null}
         {auto.isOn ? <Button key="autoUp" label="+5" onPress={() => void setAuto($, a => ({ ...a, at: a.at + AT_STEP }))} /> : null}
-        <Button key="compact" label="Şimdi sıkıştır" onPress={() => compactNow($)} />
+        <Button key="compact" label={tx('Şimdi sıkıştır', 'Compact now')} onPress={() => compactNow($)} />
         <Button
           key="motion"
-          label={prefs.motion ? 'Hareket: açık' : 'Hareket: kapalı'}
+          label={prefs.motion ? tx('Hareket: açık', 'Motion: on') : tx('Hareket: kapalı', 'Motion: off')}
           onPress={() => void update($, prefsA, p => ({ ...p, motion: !p.motion }))}
         />
         <Button
           key="hints"
-          label={prefs.hints === true ? 'İpuçları: açık (titreyebilir)' : 'İpuçları: kapalı'}
+          label={prefs.hints === true ? tx('Açıklamalar: açık', 'Legend: on') : tx('Açıklamalar: kapalı', 'Legend: off')}
           onPress={() => void update($, prefsA, p => ({ ...p, hints: p.hints !== true }))}
         />
+        <Text dimColor>{`${tx('Boyut', 'Size')}: ${Math.round(scaleOf(prefs) * 100)}%`}</Text>
+        <Button key="sizeDown" label="−" onPress={() => void update($, prefsA, p => ({ ...p, olcek: stepScale(scaleOf(p), -1) }))} />
+        <Button key="sizeUp" label="+" onPress={() => void update($, prefsA, p => ({ ...p, olcek: stepScale(scaleOf(p), 1) }))} />
+        <Button
+          key="lang"
+          label={prefs.lang === 'en' ? 'Language: English' : 'Dil: Türkçe'}
+          onPress={() => {
+            // the picture is drawn again in the other language at once (its key carries the language)
+            setLang(prefs.lang === 'en' ? 'tr' : 'en')
+            void update($, prefsA, p => ({ ...p, lang: (p.lang === 'en' ? 'tr' : 'en') as 'tr' | 'en' }))
+          }}
+        />
+        {healthText ? <Text dimColor>{healthText}</Text> : null}
       </Box>
       ) : null}
       </Box>
     )
     const SvgEl = e.surface !== 'terminal' && 'Svg' in els && els.Svg ? els.Svg : null
-    // the pane keeps a margin of its own around the picture: asking for every column cropped both edges
-    const width = Math.max(340, e.props.bodyColumns * CELL_PX - 40)
-    // less the toolbar above the drawing: one row of buttons, two with the settings open
-    const fill = Math.max(0, e.props.scroll.bodyRows * ROW_PX - (settingsOpen ? 104 : 60))
+    // the pane keeps a margin of its own around the picture: asking for every column cropped both edges.
+    // #7: a cell's pixels are a guess (8 × 17 at the app's default type); 'Boyut' in the settings corrects
+    // it where the type or the zoom differs (the picture then neither runs off the pane nor leaves a strip)
+    const k = scaleOf(prefs)
+    // #8: down to a 260 px pane (the office has a compact layout for it)
+    const width = Math.max(260, Math.round(e.props.bodyColumns * CELL_PX * k) - 40)
+    // less the toolbar above the drawing: one row of buttons, two with the settings open; the legend's rows below it
+    const legendRows = prefs.hints === true ? 8 : 0
+    const fill = Math.max(0, Math.round(e.props.scroll.bodyRows * ROW_PX * k) - (settingsOpen ? 104 : 60) - legendRows * ROW_PX)
 
     const teamView = (): RenderElement => {
-      const rows = [...(bossW ? [bossW] : []), ...team]
+      // who hired whom: each worker under its parent (the boss at the top), drawn as a tree
+      const rows = treeOrder([...(bossW ? [bossW] : []), ...team])
+      const branch = (depth: number): string => (depth <= 0 ? '' : `${'  '.repeat(Math.min(depth, 4) - 1)}└ `)
 
       return (
         <Box flexDirection="column" gap={1}>
-          <Text dimColor>Bir çalışana tıkla: o ajanın konuşması ana ekranda açılır.</Text>
-          {rows.map(w => (
+          <Text dimColor>{tx('Bir çalışana tıkla: o ajanın konuşması ana ekranda açılır.', 'Click a worker to open that agent’s conversation on the main screen.')}</Text>
+          {rows.map(({ w, depth }) => (
             <Button
               key={`w-${w.id}`}
               plain
               onPress={() => void (w.kind === 'external' ? Promise.resolve() : $.ui.view(w.id === 'boss' ? {} : { agentId: w.id })).catch(() => undefined)}
             >
-              <Text color={w.color} weight="bold">{`■ ${w.name}`}</Text>
-              <Text dimColor>{`  ${whoLine(w)} · `}</Text>
-              <Text>{activityLabel(w)}</Text>
-              <Text dimColor>{w.id === 'boss' ? ` · ${stats.hired} işe alım` : ` · ${w.tools} araç · ${shortDuration((w.endedAt ?? now) - w.joinedAt)}`}</Text>
+              {depth > 0 ? <Text dimColor>{branch(depth)}</Text> : null}
+              <Text color={w.color} weight="bold">{`■ ${L(w.name)}`}</Text>
+              <Text dimColor>{`  ${L(whoLine(w))} · `}</Text>
+              <Text>{L(activityLabel(w))}</Text>
+              <Text dimColor>{w.id === 'boss' ? ` · ${stats.hired} ${tx('işe alım', 'hires')}` : ` · ${w.tools} ${tx('araç', 'tools')} · ${shortDuration((w.endedAt ?? now) - w.joinedAt)}`}</Text>
             </Button>
           ))}
         </Box>
       )
     }
 
+    // the legend: what each gauge, sign and badge of the office means (text, never inside the picture)
+    const legendView = (): RenderElement => (
+      <Box flexDirection="column">
+        {LEGEND.map(([head, body]) => (
+          <Text key={`lg-${head}`} dimColor>{`${t(head)}: ${t(body)}`}</Text>
+        ))}
+      </Box>
+    )
+
     const contextView = (): RenderElement => {
       if (!breakdown || !SvgEl) {
         return (
           <Box flexDirection="column" gap={1}>
-            <Text dimColor>Bağlam dökümü hesaplanıyor (yerel tahmin, token harcamaz).</Text>
-            <Button key="ctx-refresh" label="Şimdi hesapla" onPress={() => void refreshBreakdown($).catch(() => undefined)} />
+            <Text dimColor>{tx('Bağlam dökümü hesaplanıyor (yerel tahmin, token harcamaz).', 'Working out the context breakdown (a local estimate, spends no tokens).')}</Text>
+            <Button key="ctx-refresh" label={tx('Şimdi hesapla', 'Calculate now')} onPress={() => void refreshBreakdown($).catch(() => undefined)} />
           </Box>
         )
       }
@@ -3243,10 +4022,46 @@ export const register: Register = (on, options) => {
 
       return (
         <Box flexDirection="column" gap={1}>
-          <SvgEl source={card.svg} alt={card.alt} width={card.width} height={card.height} isInteractive={prefs.hints === true} />
+          <SvgEl source={card.svg} alt={card.alt} width={card.width} height={card.height} />
           <Box flexDirection="row" gap={1} alignItems="center">
-            <Button key="ctx-refresh" label="Yenile" onPress={() => void refreshBreakdown($).catch(() => undefined)} />
-            <Text dimColor>{`Son hesap ${istanbul(breakdown.at).text.slice(0, 5)} · kesin sayım için /context`}</Text>
+            <Button key="ctx-refresh" label={tx('Yenile', 'Refresh')} onPress={() => void refreshBreakdown($).catch(() => undefined)} />
+            <Text dimColor>{`${tx('Son hesap', 'Last calculated')} ${istanbul(breakdown.at).text.slice(0, 5)} · ${tx('kesin sayım için /context', 'run /context for the exact count')}`}</Text>
+          </Box>
+        </Box>
+      )
+    }
+
+    // the cost panel: four labelled figures (USD at the API list prices), with where each came from
+    const costsView = (): RenderElement => {
+      const c = live.costs
+      const src = (f: { src?: 'kadran' | 'yerel' | 'motor' }): string => (f.src === 'kadran' ? 'Kadran' : f.src === 'motor' ? tx('motor tahmini', 'engine estimate') : f.src === 'yerel' ? tx('yerel hesap', 'local count') : '')
+      const rows: Array<[string, { usd?: number; src?: 'kadran' | 'yerel' | 'motor' }]> = [
+        [tx('Bu sohbet', 'This chat'), c.chat],
+        [tx('Bugün (tüm Claude)', 'Today (all Claude)'), c.today],
+        [tx('Bu hafta', 'This week'), c.week],
+        [tx('Bu ay', 'This month'), c.month],
+      ]
+      const since = c.weekStart > 0 ? `${new Date(c.weekStart + 3 * 3_600_000).toISOString().slice(5, 10).split('-').reverse().join('.')} 10:00` : ''
+
+      return (
+        <Box flexDirection="column" gap={1}>
+          <Text weight="bold" color="#FDBA74">{tx('Maliyet · API karşılığı (USD)', 'Cost · API-equivalent (USD)')}</Text>
+          {rows.map(([label, f]) => (
+            <Box key={`cost-${label}`} flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
+              <Text weight="bold">{label}</Text>
+              <Text color="#FDBA74">{usdText(f.usd)}</Text>
+              {f.src ? <Text dimColor>{`· ${src(f)}`}</Text> : null}
+            </Box>
+          ))}
+          <Text dimColor>{tx('Aynı tokenları API’den alsaydın ödeyeceğin liste fiyatı; aboneliğinde ödediğin ücret değildir.', 'What the same tokens would cost at API list prices; not what your subscription charges.')}</Text>
+          <Text dimColor>{tx(`Hafta Pazar 10:00'da (İstanbul) yenilenir; ${since} tarihinden beri sayılır.`, `The week renews Sunday 10:00 (Istanbul); counting since ${since}.`)}</Text>
+          {c.scanning ? <Text dimColor>{tx('Günlükler taranıyor…', 'Scanning the logs…')}</Text> : null}
+          {c.failed ? <Text color="#F59E0B">{tx('Günlük taraması çalışmadı (Node.js gerekir): hafta ve sohbet değeri eksik olabilir; Kadran verisi varsa o gösterilir.', 'The log scan did not run (it needs Node.js): the week and chat figures may be missing; Kadran’s figures show when it has them.')}</Text> : null}
+          {c.estimated ? <Text color="#F59E0B">{tx('Bir modelin fiyatı tabloda yok: en yakın sürümün fiyatıyla tahmin edildi.', 'A model is not in the price table yet: priced like the nearest version.')}</Text> : null}
+          {c.unknown > 0 ? <Text color="#F59E0B">{tx(`${fmtTokens(c.unknown)} token fiyatsız modele ait, sayıya katılmadı.`, `${fmtTokens(c.unknown)} tokens belong to a model with no price and are left out.`)}</Text> : null}
+          <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
+            <Button key="cost-refresh" label={tx('Şimdi yenile', 'Refresh now')} onPress={() => void syncCosts($, true).catch(() => undefined)} />
+            <Text dimColor>{`${c.at > 0 ? `${tx('Son hesap', 'Last updated')} ${istanbul(c.at).text.slice(0, 5)} · ` : ''}${tx('Fiyatlar', 'Prices')} ${PRICE_DATE}`}</Text>
           </Box>
         </Box>
       )
@@ -3257,31 +4072,32 @@ export const register: Register = (on, options) => {
 
       return (
         <Box flexDirection="column" gap={1}>
-          <Text weight="bold" color="#FDBA74">{`CLAUDE OFİS · ${busy ? 'Çalışıyor' : 'Boşta'}`}</Text>
-          <Text color="#CBD5E1">{`Patron: ${bossW ? activityLabel(bossW) : 'Boşta'} — ${bossW?.bubble ?? ''}`}</Text>
+          <Text weight="bold" color="#FDBA74">{`${tx('CLAUDE OFİS', 'CLAUDE OFFICE')} · ${busy ? L('Çalışıyor') : L('Boşta')}`}</Text>
+          <Text color="#CBD5E1">{`${L('Patron')}: ${bossW ? L(activityLabel(bossW)) : L('Boşta')} — ${L(bossW?.bubble ?? '')}`}</Text>
           <Text color={level(usage.ctxPct).color}>
-            {`Bağlam %${Math.round(usage.ctxPct ?? 0)} (${fmtTokens(usage.ctxTokens)} / ${fmtTokens(usage.ctxWindow)})${usage.limits
+            {`${tx('Bağlam', 'Context')} %${Math.round(usage.ctxPct ?? 0)} (${fmtTokens(usage.ctxTokens)} / ${fmtTokens(usage.ctxWindow)})${usage.limits
               .map(l => ` · ${limitLabel(l.kind)} %${Math.round(l.pct)}`)
               .join('')}`}
           </Text>
           {team.map(w => (
-            <Text key={`t-${w.id}`} color={w.color}>{`■ ${w.name}  ${whoLine(w)} · ${activityLabel(w)} · ${w.tools} araç · ${shortDuration((w.endedAt ?? now) - w.joinedAt)}${w.bubble ? ` — ${w.bubble}` : ''}`}</Text>
+            <Text key={`t-${w.id}`} color={w.color}>{`■ ${L(w.name)}  ${L(whoLine(w))} · ${L(activityLabel(w))} · ${w.tools} ${tx('araç', 'tools')} · ${shortDuration((w.endedAt ?? now) - w.joinedAt)}${w.bubble ? ` — ${L(w.bubble)}` : ''}`}</Text>
           ))}
           {talks.slice(-3).map(t => (
             <Text key={`m-${t.id}`} color="#94A3B8">{talkLine(t, workers, live.feed)}</Text>
           ))}
           {toolbar}
           {tab === 'ekip' ? teamView() : null}
+          {tab === 'maliyet' ? costsView() : null}
         </Box>
       )
     }
 
-    if (tab === 'ekip' || tab === 'baglam') {
+    if (tab === 'ekip' || tab === 'baglam' || tab === 'maliyet') {
 
       return (
         <Box flexDirection="column" gap={1}>
           {toolbar}
-          {tab === 'ekip' ? teamView() : contextView()}
+          {tab === 'ekip' ? teamView() : tab === 'maliyet' ? costsView() : contextView()}
         </Box>
       )
     }
@@ -3293,7 +4109,9 @@ export const register: Register = (on, options) => {
     const steady = size && width >= size.width && fill >= size.fill && width - size.width < 40 && fill - size.fill < 60
     const useW = steady && size ? size.width : width
     const useF = steady && size ? size.fill : fill
-    size = { width: useW, fill: useF, theme, motion: prefs.motion, auto, key: `${useW}x${useF}:${theme}:${prefs.motion}:${auto.isOn}:${auto.at}` }
+    // (the water cooler marks the engine's threshold when it compacts first)
+    const shown = shownAuto(auto)
+    size = { width: useW, fill: useF, theme, motion: prefs.motion, auto: shown, key: `${useW}x${useF}:${theme}:${prefs.motion}:${shown.isOn}:${shown.at}:${shown.motor === true}:${getLang()}` }
     if (!frame || frame.size !== size.key) {
       // a new size (or the first look): everyone is drawn at their place, no walks
       const at = await $.clock.now()
@@ -3307,9 +4125,10 @@ export const register: Register = (on, options) => {
     return (
       <Box flexDirection="column" gap={1}>
         {toolbar}
-        {/* an image by default: the interactive mode draws the picture in a sandboxed frame that
-            loads again from blank on every change, which is the pane's blinking */}
-        <SvgEl source={hud.svg} alt={hud.alt} width={hud.width} height={hud.height} isInteractive={prefs.hints === true} />
+        {/* always an image (an interactive frame loads again from blank on every change: the pane's
+            blinking); the legend of what the picture shows is plain text under it, on request */}
+        <SvgEl source={hud.svg} alt={hud.alt} width={hud.width} height={hud.height} />
+        {prefs.hints === true ? legendView() : null}
       </Box>
     )
   })

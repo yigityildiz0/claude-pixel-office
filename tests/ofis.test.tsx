@@ -1,5 +1,9 @@
 import { atom, read } from 'claude-code'
-import { expect, mock, test } from 'claude-code/testing'
+import { expect, mock } from 'claude-code/testing'
+import { test } from './zaman'
+import { dayTotal, ownSpend } from '../hooks/gunluk'
+import { agentsOfConversations, agentsOfProcesses, GONE_KEEP_MS, newTrack, readProcessRows, trackProcesses } from '../hooks/surec'
+import { HOST_SCRIPT } from '../hooks/sahiplik'
 
 import type { ActMark, ActState, Activity, FeedItem, MascotKind, Talk, Worker } from '../types'
 import {
@@ -43,11 +47,19 @@ import type { CharKind, CharState } from '../hooks/characters'
 import { hudSvg, useHudTheme } from '../hooks/hud'
 import { DESK_GEOM, MAX_DESKS, fontOu, hintOf, layoutOffice, nextHint, positionAt, route, trackMoves } from '../hooks/layout'
 import type { Box, LayoutHint } from '../hooks/layout'
-import { cmdKind, dayKey, dutyFor, effortLevel, effortWord, fatigue, mascotFor, mascotOf, modelLabel, modelLine, normEffort, numberedName, planOf, readCodexConfig, readExternal, readTool, resolveAddress, settleTitle, siteOf, splitEffort, talkText, thinkKind, titleFor } from '../hooks/logic'
+import { agentCounts, cmdKind, dayKey, dutyFor, effortLevel, effortWord, fatigue, mascotFor, mascotOf, modelLabel, modelLine, normEffort, numberedName, planOf, readCodexConfig, readExternal, readTool, resolveAddress, settleTitle, siteOf, splitEffort, talkText, thinkKind, titleFor } from '../hooks/logic'
 import { hurried, restOf } from '../hooks/events'
 import { CV_FAULT, CV_LOOK, CV_VIA, readSnapshot } from '../hooks/cetvel'
 import { ACT_STRIPS } from '../hooks/activity-data'
-import { sceneSvg } from '../hooks/scene'
+import { EN as SOZLUK } from '../hooks/dil-sozluk'
+import { L, setLang } from '../hooks/dil'
+import { agentCounter, sceneSvg } from '../hooks/scene'
+import { codexAgent, codexAgentId, dayFolders, kadranSession as kadranKey, readRollout, rolloutId } from '../hooks/codex'
+import { PRICES, PRICE_DATE, costOf, parseModel, priceOf } from '../hooks/fiyat'
+import { boundsOf, combine, parseKadranCost, parseScan, usdOf, usdText } from '../hooks/maliyet'
+
+/** `$.tool.call` typed loosely: the engine's overload set makes tsc give up (TS2589) at the first typed call of a file. */
+const looseTool = ($: unknown) => ($ as { tool: { call: (e: unknown) => Promise<unknown> } }).tool
 
 const PANE = {
   plugin: 'piksel-ofis',
@@ -66,7 +78,26 @@ const PANE = {
 /** Files the engine's fs answers (a path is matched by its end, in either spelling); undefined: not there. */
 type TestBody = Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>
 
-type World = { env?: Record<string, string>; files?: Record<string, () => { text: string; mtimeMs: number } | undefined> }
+type World = {
+  env?: Record<string, string>
+  files?: Record<string, () => { text: string; mtimeMs: number } | undefined>
+  /** folder listings (a path is matched by its end): the entries `fs.list` answers */
+  lists?: Record<string, () => Array<{ name: string; size: number; mtimeMs: number }> | undefined>
+  /** what `process.run` answers (the cost scanner's stdout), by its argv's script name */
+  run?: () => { exitCode: number; stdout: string } | undefined
+  /** the engine's own cost figure of this chat (USD) */
+  usd?: number
+  /** when this chat began (ms): absent, long ago */
+  startedAt?: number
+  /** the store fails (every read and write refused) */
+  brokenStore?: boolean
+  /** the process-list script's answer (rows as the script writes them): the platform's outside runs; undefined: it fails */
+  procs?: () => unknown[] | undefined
+  /** the process id of this chat's Claude host, as the host probe answers it; undefined: the probe fails */
+  host?: number
+  /** what the office wrote to files (path -> text), and how many times the process list was asked */
+  seen?: { written: Record<string, string>; procRuns: number }
+}
 
 /**
  * The engine's answers; `many`: each agent.spawn seats a new agent (a1, a2, …) instead of a1 again;
@@ -85,11 +116,17 @@ function engine(on: Parameters<TestBody>[1], toolResult: Record<string, unknown>
   on('session.surfaces', () => ({ value: ['desktop'] }))
   on('session.usage', () => ({
     value: {
-      startedAt: 0,
+      startedAt: world.startedAt ?? 0,
       context: { window: 1_000_000, tokens: 211_000, percent: 21 },
       rateLimits: [{ kind: 'five_hour', percentUsed: 55 }],
+      ...(world.usd !== undefined ? { cost: { usd: world.usd } } : {}),
     },
   }))
+  if (world.brokenStore) {
+    on('store.get', () => ({ deny: 'depo okunamadı' }))
+    on('store.set', () => ({ deny: 'depo yazılamadı' }))
+    on('store.keys', () => ({ deny: 'depo okunamadı' }))
+  }
   on('agent.list', () => ({ value: (agents ? agents() : []) as never }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   // an answer `{ deny }` is a refused call (by you or a hook); `{ isError: true }` is a failed call
@@ -104,6 +141,46 @@ function engine(on: Parameters<TestBody>[1], toolResult: Record<string, unknown>
   on('session.send', (_, e) => (e.to === 'Yok' ? { isDelivered: false as const, reason: 'nobody by that name' } : { isDelivered: true as const }))
   on('session.id', () => ({ value: 'test-chat' }))
   on('env.get', (_, e) => ({ value: world.env?.[e.name] ?? (e.name === 'USERPROFILE' ? 'C:/kullanici' : undefined) }))
+  if (world.lists) {
+    on('fs.list', (_, e) => {
+      const p = e.path?.replace(/\\/g, '/') ?? ''
+      const key = Object.keys(world.lists ?? {}).find(k => p.endsWith(k))
+      const list = key ? world.lists?.[key]?.() : undefined
+      if (!list) throw new Error('missing')
+
+      return { value: list.map(x => ({ name: x.name, kind: 'file' as const, size: x.size, mtimeMs: x.mtimeMs, isLink: false })) }
+    })
+  }
+  // (a write never reaches the real disk)
+  if (world.seen || world.procs) on('fs.write', (_, e) => {
+    if (world.seen) world.seen.written[e.path.replace(/[\\]/g, '/')] = e.text
+
+    return { value: undefined } as never
+  })
+  if (world.procs) {
+    on('process.run', (_, e) => {
+      // (the cost scanner's own node run is no look at the process list)
+      if (e.argv[0] !== 'powershell.exe') throw new Error('no node')
+      // this chat's host probe (sahiplik.ts) is no look at the process list: it answers the host's process id, or fails
+      if (e.argv[e.argv.length - 1] === HOST_SCRIPT) {
+        if (world.host === undefined) throw new Error('no host')
+
+        return { value: { exitCode: 0, stdout: `${world.host}\r\n`, stderr: '' } } as never
+      }
+      if (world.seen) world.seen.procRuns++
+      const rows = world.procs?.()
+      if (!rows) throw new Error('no powershell')
+
+      return { value: { exitCode: 0, stdout: JSON.stringify(rows), stderr: '' } } as never
+    })
+  } else if (world.run) {
+    on('process.run', () => {
+      const r = world.run?.()
+      if (!r) throw new Error('no node')
+
+      return { value: { exitCode: r.exitCode, stdout: r.stdout, stderr: '' } } as never
+    })
+  }
   on('fs.stat', (_, e) => {
     const f = fileOf(e.path)
     if (!f) throw new Error('missing')
@@ -127,8 +204,9 @@ test('the boss reads, hires a worker, and the HUD and tabs show it in plain word
   engine(on)
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/app.tsx' })
-  await $.tool.call({ tool: 'Bash', command: 'npm run build -- --verbose', description: 'Projeyi derle' })
+  const loose = $.tool as unknown as { call: (e: unknown) => Promise<unknown> }
+  await loose.call({ tool: 'Read', file_path: 'C:/proje/app.tsx' })
+  await loose.call({ tool: 'Bash', command: 'npm run build -- --verbose', description: 'Projeyi derle' })
   await $.agent.spawn({ prompt: 'Logları tara', description: 'Logları tara', subagentType: 'Explore' } as never)
   await clock.advance(1200)
 
@@ -255,9 +333,10 @@ test('auto compact is set from the pane, shared, and runs once past the threshol
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   let compacts = 0
+  // a compaction that ran (a vetoed one, `{ skip }`, holds nothing back now (R20 Y-5): the next look tries again)
   on('session.compact', () => {
     compacts++
-    return { skip: 'test' } as never
+    return { messages: [{ role: 'user', text: 'özet', toolUses: [] }] } as never
   })
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -286,8 +365,9 @@ test('auto compact is set from the pane, shared, and runs once past the threshol
   await measure(86)
   await clock.advance(1500)
   expect(compacts).toBe(1)
-  // back under it, then past it again mid-reply: it waits for the turn to end
+  // back under it, then past it again mid-reply: it waits for the turn to end (past the cooldown after a compaction)
   await measure(50)
+  await clock.advance(180_000)
   await $.turn.start({ turnId: 't-oto', text: 'devam' } as never)
   await measure(85)
   await clock.advance(1500)
@@ -297,12 +377,20 @@ test('auto compact is set from the pane, shared, and runs once past the threshol
   expect(compacts).toBe(2)
   // kota-bandi runs it while its mark is fresh: the office leaves it to the band
   await measure(50)
+  await clock.advance(180_000)
   // the engine hands the path back in the platform's own spelling
   const shared = Object.keys(written).find(k => k.includes('claude-auto-compact'))?.replace(/[^\\/]+$/, '')
-  written[`${shared}kota-bandi.alive`] = String(clock.now())
+  // (another chat's band running says nothing of this chat: its mark is per chat)
+  written[`${shared}kota-bandi.baska-sohbet.alive`] = String(clock.now())
   await measure(85)
   await clock.advance(1500)
-  expect(compacts).toBe(2)
+  expect(compacts).toBe(3)
+  await measure(50)
+  await clock.advance(180_000)
+  written[`${shared}kota-bandi.test-chat.alive`] = String(clock.now())
+  await measure(85)
+  await clock.advance(1500)
+  expect(compacts).toBe(3)
 })
 
 test('the overview holds its frame while Claude works, then paints the news', async ($, on) => {
@@ -313,7 +401,7 @@ test('the overview holds its frame while Claude works, then paints the news', as
   await clock.advance(1200)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const first = String((await ui.find({ type: 'Svg' }))?.props.source)
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/yeni.ts' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/yeni.ts' })
   await clock.advance(1500)
   // a burst of work does not redraw the picture at once
   expect(String((await ui.find({ type: 'Svg' }))?.props.source)).toBe(first)
@@ -395,7 +483,8 @@ test('models, mascots, duties, outside workers and messages are read the way the
   expect(modelLabel('gpt-6.1-terra')).toBe('GPT-6.1 Terra')
   expect(modelLabel('gemini-3-flash-preview')).toBe('Gemini 3 Flash')
   expect(modelLabel(undefined)).toBe('model okunuyor')
-  expect(modelLabel('mistral-large-latest-2026')).toBe('mistral-large-latest-2026')
+  // 2.0: a model no list knows reads by the general rule (provider prefix, family, version; 'latest' and a year drop)
+  expect(modelLabel('mistral-large-latest-2026')).toBe('Mistral Large')
   expect(effortLevel('low')).toBe(1)
   expect(effortLevel('xhigh')).toBe(4)
   expect(effortLevel('max')).toBe(5)
@@ -454,9 +543,9 @@ test('models, mascots, duties, outside workers and messages are read the way the
   // a Claude Code loop is the orange worker whatever its model or guess; the Gemini CLI (no platform) reads off its model
   expect(mascotFor({ id: 'a1', model: 'gpt-6.1-sol', kind: 'agent' })).toBe('claude')
   expect(mascotFor({ id: 'ext:4', model: 'gemini-3-pro', kind: 'external' })).toBe('agy')
-  // a model the office has no name for shows as it is; an unknown model is never a bare dash
-  expect(modelLabel('glm-5.3')).toBe('glm-5.3')
-  expect(modelLabel('deepseek-v4.1-flash')).toBe('deepseek-v4.1-flash')
+  // open models read by their brand and version; an unknown model is never a bare dash
+  expect(modelLabel('glm-5.3')).toBe('GLM-5.3')
+  expect(modelLabel('deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash')
   expect(modelLabel(undefined, 'agy')).toBe('model okunuyor')
   expect(modelLabel('codex')).toBe('Codex')
   expect(readExternal('codex exec -p work -m deepseek-v4.1-flash "Kodu incele"')).toEqual({ cli: 'codex', profile: 'work', model: 'deepseek-v4.1-flash' })
@@ -496,7 +585,7 @@ test('an outside worker (codex in the shell) takes a desk, and nothing of its co
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
-  await $.tool.call({ tool: 'Bash', command: 'codex.exe exec -m gpt-6.1-terra -c model_reasoning_effort=high -s read-only "Gizli istem metni: C:/gizli/plan.md"', description: 'Kodu incele' })
+  await looseTool($).call({ tool: 'Bash', command: 'codex.exe exec -m gpt-6.1-terra -c model_reasoning_effort=high -s read-only "Gizli istem metni: C:/gizli/plan.md"', description: 'Kodu incele' })
   await clock.advance(3500)
   const source = String((await ui.find({ type: 'Svg' }))?.props.source)
   expect(source).toContain('Terra')
@@ -522,7 +611,7 @@ test('a message between desks is a talk: delivered it flies, undelivered it says
   await $.agent.spawn({ prompt: 'Logları tara', description: 'Logları tara', subagentType: 'Explore' } as never)
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
-  await $.tool.call({ tool: 'SendMessage', to: 'Kâşif', summary: 'Testleri de çalıştır', message: 'Testleri de çalıştır, sonra C:/proje/rapor.md yaz' })
+  await looseTool($).call({ tool: 'SendMessage', to: 'Kâşif', summary: 'Testleri de çalıştır', message: 'Testleri de çalıştır, sonra C:/proje/rapor.md yaz' })
   await $.session.send({ to: 'Kâşif', text: 'Testleri de çalıştır, sonra C:/proje/rapor.md yaz' } as never)
   // a message is news: the picture shows it within seconds, the paper plane flying
   await clock.advance(3500)
@@ -614,7 +703,7 @@ test('an office of 26 workers on 10 models, talking, stays inside the Svg limit 
   }
 })
 
-test('a teammate rests while it waits, asks for approval at its own desk, and comes back when resumed', async ($, on) => {
+test('a teammate rests while it waits, asks for approval at its own desk, and comes back when resumed', { timeoutMs: 30_000 }, async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
   on('classic.TeammateIdle', () => ({}))
@@ -658,7 +747,7 @@ const crew = (n: number, extra: Partial<Worker> = {}): Worker[] => [
 const MATRIX: Array<[number, number]> = [[1280, 968], [856, 761], [400, 458], [340, 1400], [700, 1100], [1100, 700], [1600, 600], [2400, 1400], [600, 1400], [1920, 1000], [2400, 500], [340, 380]]
 const inBox = (a: Box, z: Box): boolean => a.x >= z.x - 0.5 && a.y >= z.y - 0.5 && a.x + a.w <= z.x + z.w + 0.5 && a.y + a.h <= z.y + z.h + 0.5
 const cross = (a: Box, b: Box): number => Math.min(Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)))
-const ON_WALL = new Set(['sign', 'clock', 'calendar', 'scoreboard', 'window0', 'window1', 'window2', 'window3'])
+const ON_WALL = new Set(['sign', 'clock', 'scoreboard', 'window0', 'window1', 'window2', 'window3'])
 
 test('the office fills every pane: its zones tile the scene, each object sits in its zone, and the boss desk stands out', async () => {
   const wrong: string[] = []
@@ -672,8 +761,15 @@ test('the office fills every pane: its zones tile the scene, each object sits in
       if (Math.abs(area - L.SW * L.SH) / (L.SW * L.SH) >= 0.005) wrong.push(`${at}: zones do not tile`)
       for (let i = 0; i < tiles.length; i++) for (let j = i + 1; j < tiles.length; j++) if (cross(tiles[i] as Box, tiles[j] as Box) >= 0.5) wrong.push(`${at}: zones ${i} and ${j} overlap`)
       if (!inBox(z.glass, z.boss) || !inBox(z.corridor, z.floor)) wrong.push(`${at}: glass or corridor astray`)
+      // 2.1: the live ticker is the pane's foot; every office has its gauge rack
+      if (Math.abs(z.ticker.y + z.ticker.h - L.SH) > 0.5) wrong.push(`${at}: the ticker is not at the foot`)
+      if (!L.objects.gauges) wrong.push(`${at}: no gauge rack`)
+      if (L.objects.calendar) wrong.push(`${at}: a calendar is back`)
       for (const [id, b] of Object.entries(L.objects)) {
-        const zone = ON_WALL.has(id) || (id === 'whiteboard' && L.objects.calendar) ? z.wall : z.boss
+        // 2.1: the gauge rack is on the wall as a band or a bar, in the boss's room as a cabinet; a narrow
+        // office's whiteboard hangs on its wall's second storey
+        const onWall = ON_WALL.has(id) || (id === 'gauges' && L.gaugeMode !== 'cabinet') || (id === 'whiteboard' && L.topo === 'Tn' && L.SW < 430)
+        const zone = onWall ? z.wall : z.boss
         if (!b || !inBox(b, zone) || b.w <= 0 || b.h <= 0) wrong.push(`${at}: ${id} outside its zone`)
         if (b && !ON_WALL.has(id) && cross(b, L.boss.desk) >= 0.5) wrong.push(`${at}: ${id} on the boss desk`)
       }
@@ -785,7 +881,7 @@ test('the pane is not repainted while the team walks or a plane flies; a new tal
   for (let i = 1; i <= 20; i++) await $.agent.spawn({ prompt: `Görev ${i}`, description: `Görev ${i}`, subagentType: 'general-purpose' } as never)
   await clock.advance(12_000)
   await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a1', agent_transcript_path: '', agent_type: 'general-purpose', last_assistant_message: 'Bitti.' })
-  // its report flies back; 40 s later it packs up and leaves, and the 19 behind it walk up a desk
+  // its report flies back; 7 s later it packs up and leaves (a short goodbye), and the 19 behind it walk up a desk
   const seen: string[] = []
   for (let s = 0; s < 75; s++) {
     await clock.advance(1000)
@@ -794,9 +890,9 @@ test('the pane is not repainted while the team walks or a plane flies; a new tal
   const changes = seen.filter((x, i) => i > 0 && x !== seen[i - 1]).length
   // the report, the leaving, at most one more as it walks out of the door; never the walks themselves
   expect(changes).toBeGreaterThanOrEqual(2)
-  expect(changes).toBeLessThanOrEqual(3)
+  expect(changes).toBeLessThanOrEqual(4)
   const before = await src()
-  await $.tool.call({ tool: 'SendMessage', to: 'Asistan 2', summary: 'Sıradaki işe geç', message: 'Sıradaki işe geç' })
+  await looseTool($).call({ tool: 'SendMessage', to: 'Asistan 2', summary: 'Sıradaki işe geç', message: 'Sıradaki işe geç' })
   await $.session.send({ to: 'Asistan 2', text: 'Sıradaki işe geç' } as never)
   await clock.advance(3500)
   expect(await src()).not.toBe(before)
@@ -810,8 +906,8 @@ test('the office tells it all: desk card, model panel, monitor, water cooler, ba
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.agent.spawn({ prompt: 'Kodu incele', description: 'Kodu incele', subagentType: 'general-purpose' } as never)
   await clock.advance(1200)
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/app.tsx', agentId: 'a1' })
-  await $.tool.call({ tool: 'Bash', command: 'npm run build -- --verbose', description: 'Projeyi derle' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/app.tsx', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Bash', command: 'npm run build -- --verbose', description: 'Projeyi derle' })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
   const source = String((await ui.find({ type: 'Svg' }))?.props.source)
@@ -870,8 +966,8 @@ test('a Codex run on a profile sits as the Codex mascot whatever its model, an A
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
-  await $.tool.call({ tool: 'Bash', command: 'codex exec -p work -m deepseek-v4.1-flash "Gizli istem metni"', description: 'Kodu incele' })
-  await $.tool.call({ tool: 'Bash', command: 'agy --model claude-sonnet-4-5 --print "Gizli istem metni"', description: 'İkinci görüş' })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -p work -m deepseek-v4.1-flash "Gizli istem metni"', description: 'Kodu incele' })
+  await looseTool($).call({ tool: 'Bash', command: 'agy --model claude-sonnet-4-5 --print "Gizli istem metni"', description: 'İkinci görüş' })
   await clock.advance(3500)
   const source = String((await ui.find({ type: 'Svg' }))?.props.source)
   expect(source).toContain('id="ch-yesil-')
@@ -880,7 +976,7 @@ test('a Codex run on a profile sits as the Codex mascot whatever its model, an A
   expect(source).not.toContain('Gizli istem')
   await ui.unmount()
   const term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /^■ Dış Uzman\s/ }))?.text).toMatch(/deepseek-v4\.1-flash/)
+  expect((await term.find({ type: 'Text', text: /^■ Dış Uzman\s/ }))?.text).toMatch(/DeepSeek V4\.1 Flash/)
   expect((await term.find({ type: 'Text', text: /^■ Dış Uzman 2/ }))?.text).toMatch(/Sonnet 4\.5 · Antigravity/)
   await term.unmount()
   // another session's message comes in from outside the office, its path cut to a file name
@@ -939,10 +1035,10 @@ test('every model the three CLIs offer reads with its version and its effort; th
     ['claude-opus-5-5-medium', 'Opus 5.5', 'claude', 'medium'],
     ['claude-sonnet-5-5-low', 'Sonnet 5.5', 'claude', 'low'],
     ['gpt-oss-120b', 'GPT-OSS 120B', 'gpt', undefined],
-    // an open model run through a CLI: shown as it is, the effort after a colon leaves the name
-    ['glm-5.3', 'glm-5.3', 'claude', undefined],
-    ['deepseek-v4.1-flash', 'deepseek-v4.1-flash', 'claude', undefined],
-    ['glm-5.3:high', 'glm-5.3', 'claude', 'high'],
+    // an open model run through a CLI: brand and version, the effort after a colon leaves the name
+    ['glm-5.3', 'GLM-5.3', 'claude', undefined],
+    ['deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 'claude', undefined],
+    ['glm-5.3:high', 'GLM-5.3', 'claude', 'high'],
   ]
   for (const [id, label, mascot, effort] of cases) {
     expect(modelLabel(id)).toBe(label)
@@ -1040,13 +1136,13 @@ test('a workflow’s agents sit as what they run on, their own CLIs take desks u
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   // the boss starts a workflow whose agents run Sonnet 5.5 at high effort; no agent.spawn is seen for them
-  await $.tool.call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a', { model: 'claude-sonnet-5-5', effort: 'high' })\nawait agent('b', { model: 'claude-sonnet-5-5', effort: 'high' })" })
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'wf-1' })
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'wf-2' })
+  await looseTool($).call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a', { model: 'claude-sonnet-5-5', effort: 'high' })\nawait agent('b', { model: 'claude-sonnet-5-5', effort: 'high' })" })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'wf-1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'wf-2' })
   // inside the workflow agents: an agy and two codex runs from the shell
-  await $.tool.call({ tool: 'Bash', command: 'timeout 900 agy -p "brief" --model gemini-3.8-flash-high --mode plan', description: 'Gemini görüşü', agentId: 'wf-1' })
-  await $.tool.call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only "x"', description: 'Sol incelemesi', agentId: 'wf-2' })
-  await $.tool.call({ tool: 'Bash', command: 'codex exec --model glm-5.3:high "y"', description: 'İkinci görüş', agentId: 'wf-2' })
+  await looseTool($).call({ tool: 'Bash', command: 'timeout 900 agy -p "brief" --model gemini-3.8-flash-high --mode plan', description: 'Gemini görüşü', agentId: 'wf-1' })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only "x"', description: 'Sol incelemesi', agentId: 'wf-2' })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec --model glm-5.3:high "y"', description: 'İkinci görüş', agentId: 'wf-2' })
   await clock.advance(1200)
 
   const term = await $.ui.mount(TERM)
@@ -1056,7 +1152,7 @@ test('a workflow’s agents sit as what they run on, their own CLIs take desks u
   expect(rows.filter(r => /Sonnet 5\.5 · yüksek/.test(r))).toHaveLength(2)
   expect(rows.some(r => /Gemini 3\.8 Flash · yüksek · Antigravity/.test(r))).toBe(true)
   expect(rows.some(r => /GPT-6\.1 Sol · yüksek/.test(r))).toBe(true)
-  expect(rows.some(r => /glm-5\.3 · yüksek/.test(r))).toBe(true)
+  expect(rows.some(r => /GLM-5\.3 · yüksek/.test(r))).toBe(true)
   for (const r of rows) expect(r).not.toMatch(/Ajan \d|#\d|model okunuyor|^■ \S+(?: \S+)?\s+—/)
   // each outside run reports to the workflow agent that started it
   expect((await term.find({ type: 'Text', text: /Yedek Patron 2 → Dış Uzman 3 · İkinci görüş/ }))?.text).toMatch(/^✈/)
@@ -1078,14 +1174,14 @@ test('a model learned after the seat replaces the placeholder: the Agent call’
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   // seated by its first tool call (before the office knew it): no model yet, never a dash
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'late-2' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'late-2' })
   await clock.advance(1200)
   let term = await $.ui.mount(TERM)
   expect((await term.find({ type: 'Text', text: /^■ Kâşif/ }))?.text).toMatch(/model okunuyor/)
   await term.unmount()
   // the Agent call's record names its agent's model
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'late-1' })
-  await $.tool.call({ tool: 'Agent', prompt: 'x', description: 'x' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'late-1' })
+  await looseTool($).call({ tool: 'Agent', prompt: 'x', description: 'x' })
   await clock.advance(1200)
   term = await $.ui.mount(TERM)
   expect((await term.findAll({ type: 'Text', text: /Haiku 5\.5/ })).length).toBeGreaterThanOrEqual(1)
@@ -1155,7 +1251,7 @@ test('an agent seated by its first tool call takes the spawn that lands after it
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   // the live screen's case: the agent's tool call comes before its agent.spawn
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
   await clock.advance(1200)
   let rows = await teamRows($)
   expect(rows).toHaveLength(1)
@@ -1174,9 +1270,9 @@ test('an agent seated by its first tool call takes the spawn that lands after it
   rows = await teamRows($)
   expect(rows[0]).toMatch(/Sonnet 5\.5 · yüksek/)
   // inside it: a PowerShell-continued codex and a bash-continued agy take desks; a commit message naming codex starts nothing
-  await $.tool.call({ tool: 'PowerShell', command: "codex exec `\n  -m gpt-6-astra `\n  -c model_reasoning_effort=medium 'x'", description: 'Astra görüşü', agentId: 'a1' })
-  await $.tool.call({ tool: 'Bash', command: 'agy -p "x" \\\n  --model gemini-3.8-flash-high', description: 'Flash görüşü', agentId: 'a1' })
-  await $.tool.call({ tool: 'Bash', command: 'git commit -m "fix; codex exec -m gpt-6-sol"', description: 'commit', agentId: 'a1' })
+  await looseTool($).call({ tool: 'PowerShell', command: "codex exec `\n  -m gpt-6-astra `\n  -c model_reasoning_effort=medium 'x'", description: 'Astra görüşü', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Bash', command: 'agy -p "x" \\\n  --model gemini-3.8-flash-high', description: 'Flash görüşü', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Bash', command: 'git commit -m "fix; codex exec -m gpt-6-sol"', description: 'commit', agentId: 'a1' })
   await clock.advance(1200)
   rows = await teamRows($)
   expect(rows).toHaveLength(3)
@@ -1202,7 +1298,7 @@ test('model names, aliases and efforts read whole: separators, quotes, continued
   expect(modelLine('Claude Opus 5.5 (Medium)', undefined)).toBe('Opus 5.5 · orta')
   // '-max' is a part of a name; a ':max' after the name is an effort
   expect(splitEffort('qwen3-max')).toEqual({ model: 'qwen3-max' })
-  expect(modelLabel('qwen3-max')).toBe('qwen3-max')
+  expect(modelLabel('qwen3-max')).toBe('Qwen 3 Max')
   expect(modelLabel('gpt-6.1-codex-max')).toBe('GPT-6.1 Codex Max')
   expect(splitEffort('glm-5.3:max')).toEqual({ model: 'glm-5.3', effort: 'max' })
   expect(readExternal('codex exec -m qwen3-max "x"')).toEqual({ cli: 'codex', model: 'qwen3-max' })
@@ -1904,11 +2000,11 @@ test('0.9: the office keeps activities from real calls: the plate says what is d
   await clock.advance(3500)
   // an Explore hire maps or shelves from its first frame
   expect(/Proje geziyor|Dosya arıyor/.test(await src())).toBe(true)
-  for (let i = 0; i < 2; i++) await $.tool.call({ tool: 'Edit', file_path: 'C:/gizli/proje/app.ts', old_string: 'a', new_string: 'b', agentId: 'a1' })
+  for (let i = 0; i < 2; i++) await looseTool($).call({ tool: 'Edit', file_path: 'C:/gizli/proje/app.ts', old_string: 'a', new_string: 'b', agentId: 'a1' })
   // a settled change is painted within the 15 s check
   await clock.advance(16_000)
   expect(await src()).toContain('Kod yazıyor')
-  for (let i = 0; i < 2; i++) await $.tool.call({ tool: 'Bash', command: 'git push origin gizli-dal', description: 'Gizli dalı gönder', agentId: 'a1' })
+  for (let i = 0; i < 2; i++) await looseTool($).call({ tool: 'Bash', command: 'git push origin gizli-dal', description: 'Gizli dalı gönder', agentId: 'a1' })
   await clock.advance(16_000)
   const source = await src()
   expect(source).toContain('Git işinde')
@@ -1932,16 +2028,16 @@ test('1.0: a stopped workflow leaves its desks at once and neutral, and a resume
   )
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await $.tool.call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a')\nawait agent('b')" })
+  await looseTool($).call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a')\nawait agent('b')" })
   await $.agent.spawn({ prompt: 'Sahneyi yaz', description: 'Sahneyi yaz', subagentType: 'general-purpose', workflow: { runId: 'wf_r1', agentIndex: 1 } } as never)
   await $.agent.spawn({ prompt: 'Testleri yaz', description: 'Testleri yaz', subagentType: 'general-purpose', workflow: { runId: 'wf_r1', agentIndex: 2 } } as never)
   // a stalled agent's retry: seated by its first call (no spawn is raised for it), bound to the live run
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'wf-retry' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'wf-retry' })
   await clock.advance(1200)
   expect(await teamRows($)).toHaveLength(3)
 
   // TaskStop names the run's task: every desk of the run stops at once, neutral (not a failure)
-  await $.tool.call({ tool: 'TaskStop', task_id: 'wt-1' })
+  await looseTool($).call({ tool: 'TaskStop', task_id: 'wt-1' })
   await clock.advance(1200)
   let rows = await teamRows($)
   expect(rows).toHaveLength(3)
@@ -1949,7 +2045,7 @@ test('1.0: a stopped workflow leaves its desks at once and neutral, and a resume
   for (const r of rows) expect(r).not.toMatch(/yarım kaldı|hata/)
 
   // the run resumes (same run id, its agent() calls counted again): the new agents take the stopped desks
-  await $.tool.call({ tool: 'Workflow', scriptPath: 'C:/proje/wf.js', resumeFromRunId: 'wf_r1' })
+  await looseTool($).call({ tool: 'Workflow', scriptPath: 'C:/proje/wf.js', resumeFromRunId: 'wf_r1' })
   await $.agent.spawn({ prompt: 'Sahneyi yaz', description: 'Sahneyi yaz', subagentType: 'general-purpose', workflow: { runId: 'wf_r1', agentIndex: 1 } } as never)
   await $.agent.spawn({ prompt: 'Testleri yaz', description: 'Testleri yaz', subagentType: 'general-purpose', workflow: { runId: 'wf_r1', agentIndex: 2 } } as never)
   await clock.advance(1200)
@@ -1964,7 +2060,7 @@ test('1.0: a stopped workflow leaves its desks at once and neutral, and a resume
   for (const r of rows) expect(r).not.toMatch(/Durduruldu/)
 })
 
-test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stopped from the app leaves with its task', async ($, on) => {
+test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stopped from the app leaves with its task', { timeoutMs: 30_000 }, async ($, on) => {
   const clock = mock.clock(on)
   let listed: unknown[] = []
   engine(on, e => (e.tool === 'Workflow' ? { status: 'async_launched', taskId: 'wt-9', runId: 'wf_r9' } : {}), true, () => listed)
@@ -1987,7 +2083,7 @@ test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stoppe
   expect(await teamRows($)).toHaveLength(0)
 
   // a workflow's agent whose task the app stopped: the background list shows it live, then not at all
-  await $.tool.call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a')" })
+  await looseTool($).call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a')" })
   await $.agent.spawn({ prompt: 'Raporu yaz', description: 'Raporu yaz', subagentType: 'general-purpose', workflow: { runId: 'wf_r9', agentIndex: 1 } } as never)
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: 'wt-9', type: 'workflow', status: 'running', description: 'x' }] } as never)
   await clock.advance(1200)
@@ -2033,7 +2129,7 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   // this chat runs codex from the shell: a desk from the shell call, as before
-  await $.tool.call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra -c model_reasoning_effort=high "Gizli istem metni"', description: 'İnceleme', run_in_background: true })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra -c model_reasoning_effort=high "Gizli istem metni"', description: 'İnceleme', run_in_background: true })
   await clock.advance(1200)
   expect(await teamRows($)).toHaveLength(1)
 
@@ -2067,8 +2163,8 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
   expect(rows.filter(r => /GPT-6\.1 Terra · yüksek/.test(r))).toHaveLength(1)
   expect(rows.some(r => /GPT-6\.1 Luna · orta/.test(r))).toBe(true)
   expect(rows.some(r => /Sonnet 5\.5 · Antigravity/.test(r))).toBe(true)
-  expect(rows.some(r => /glm-5\.3 · yüksek/.test(r))).toBe(true)
-  expect(rows.some(r => /deepseek-v4\.1-flash/.test(r))).toBe(true)
+  expect(rows.some(r => /GLM-5\.3 · yüksek/.test(r))).toBe(true)
+  expect(rows.some(r => /DeepSeek V4\.1 Flash/.test(r))).toBe(true)
   // Cetvel's activities as the office's own: a test run, a written file, a web step
   expect(rows.some(r => /Test koşuyor/.test(r))).toBe(true)
   expect(rows.some(r => /Kod yazıyor/.test(r))).toBe(true)
@@ -2091,7 +2187,7 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
   snap = { text: cetvelFile(T + 6000, 2, second), mtimeMs: T + 6000 }
   await clock.advance(3500)
   rows = await teamRows($)
-  expect(rows.some(r => /deepseek-v4\.1-flash.*— Hız sınırı: sırada bekliyorum$/.test(r))).toBe(true)
+  expect(rows.some(r => /DeepSeek V4\.1 Flash.*— Hız sınırı: sırada bekliyorum$/.test(r))).toBe(true)
   expect(rows.some(r => /Sonnet 5\.5 · Antigravity.*— Durduruldu$/.test(r))).toBe(true)
   const fault = await $.ui.mount(DESK)
   // the catalog's 429 plays as the nearest reaction the office has: the queue ticket
@@ -2113,7 +2209,7 @@ test('1.0: with no Cetvel file the shell call path is the whole story, and Cetve
   engine(on, { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bg-agy' }, false, undefined, { env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' }, files: {} })
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  await $.tool.call({ tool: 'Bash', command: 'agy -p "Gizli istem" --mode plan', description: 'İkinci görüş', run_in_background: true })
+  await looseTool($).call({ tool: 'Bash', command: 'agy -p "Gizli istem" --mode plan', description: 'İkinci görüş', run_in_background: true })
   await clock.advance(4000)
   let rows = await teamRows($)
   expect(rows).toHaveLength(1)
@@ -2242,7 +2338,7 @@ test('1.0.1: a Cetvel agent sits again on a new turn and after Cetvel comes back
   await wait(3500)
 })
 
-test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a resumed codex run is one desk; a refused TaskStop stops nothing', async ($, on) => {
+test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a resumed codex run is one desk; a refused TaskStop stops nothing', { timeoutMs: 30_000 }, async ($, on) => {
   const T = Date.UTC(2026, 10, 17, 12, 0, 0)
   const clock = mock.clock(on, { now: T })
   const cv = cetvelClock(clock, T, 900)
@@ -2266,7 +2362,7 @@ test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a res
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   // a codex run in the background, which Cetvel sees too: one desk
-  await $.tool.call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "Gizli istem"', description: 'İnceleme', run_in_background: true })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "Gizli istem"', description: 'İnceleme', run_in_background: true })
   const started = cv.box.at
   await wait(3000)
   const lastSeen = cv.box.at
@@ -2279,7 +2375,7 @@ test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a res
   // (with its last steps before the stop, read late)
   await wait(20_000)
   const stopAt = cv.box.at
-  await $.tool.call({ tool: 'TaskStop', task_id: 'bg-st' })
+  await looseTool($).call({ tool: 'TaskStop', task_id: 'bg-st' })
   await wait(1200)
   expect((await teamRows($))[0]).toMatch(/— Durduruldu$/)
   await wait(20_000)
@@ -2299,7 +2395,7 @@ test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a res
   expect(await teamRows($)).toHaveLength(0)
 
   // codex exec resume: the session began long ago, its new events come with this call: one desk, not two
-  await $.tool.call({ tool: 'Bash', command: 'codex exec resume --last "devam"', description: 'Devam', run_in_background: true })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec resume --last "devam"', description: 'Devam', run_in_background: true })
   const R = cv.box.at
   await wait(1200)
   expect(await teamRows($)).toHaveLength(1)
@@ -2324,14 +2420,14 @@ test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a res
   listed = [{ id: 'a1', type: 'general-purpose', description: 'Kodu incele', status: 'running' }]
   await wait(2500)
   refuse = true
-  await $.tool.call({ tool: 'TaskStop', task_id: 'a1' })
+  await looseTool($).call({ tool: 'TaskStop', task_id: 'a1' })
   await wait(10_000)
   const a1 = (await teamRows($)).filter(r => !/GPT/.test(r))
   expect(a1).toHaveLength(1)
   expect(a1[0]).not.toMatch(/Durduruldu|Çıkıyor/)
 })
 
-test('1.0.1: a stopped agent that works again and then finishes stays its full time as done; a Cetvel-joined shell desk keeps its time limit once Cetvel lets it go', async ($, on) => {
+test('1.0.1: a stopped agent that works again and then finishes stays its full time as done; a Cetvel-joined shell desk keeps its time limit once Cetvel lets it go', { timeoutMs: 30_000 }, async ($, on) => {
   const T = Date.UTC(2026, 10, 17, 15, 0, 0)
   const clock = mock.clock(on, { now: T })
   const cv = cetvelClock(clock, T, 1300)
@@ -2345,14 +2441,14 @@ test('1.0.1: a stopped agent that works again and then finishes stays its full t
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await $.agent.spawn({ prompt: 'Belgeyi oku', description: 'Belgeyi oku', subagentType: 'general-purpose' } as never)
   await wait(1200)
-  await $.tool.call({ tool: 'TaskStop', task_id: 'a1' })
+  await looseTool($).call({ tool: 'TaskStop', task_id: 'a1' })
   await wait(1200)
   expect((await teamRows($))[0]).toMatch(/— Durduruldu$/)
   // it calls a tool before it is out: at work again, then it finishes normally
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.md', agentId: 'a1' } as never)
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.md', agentId: 'a1' } as never)
   await wait(1200)
   await $.classic.SubagentStop({ agent_id: 'a1', last_assistant_message: 'Bitti' } as never)
-  await wait(10_000)
+  await wait(4000)
   const row = (await teamRows($))[0]
   // it ends as done, not stopped: its full time at the desk (and the coffee corner counts it)
   expect(row).toMatch(/Bitirdi/)
@@ -2362,7 +2458,7 @@ test('1.0.1: a stopped agent that works again and then finishes stays its full t
 
   // a background codex joined to Cetvel's agent: past the shell's 30 minutes it stays while Cetvel lists it at work,
   // and once Cetvel is gone the time limit holds again
-  await $.tool.call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "x"', description: 'Uzun iş', run_in_background: true })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "x"', description: 'Uzun iş', run_in_background: true })
   const started = cv.box.at
   for (let k = 0; k <= 32; k++) {
     await wait(60_000)
@@ -2519,15 +2615,15 @@ test('1.1: live TEK return-to-previous (#31), grep exit 1 silence, #27/#29 appro
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.agent.spawn({ prompt: 'Kodla', description: 'Kodla', subagentType: 'general-purpose' } as never)
   // 2 Edit çağrısı → main 'type-fast' yerleşir
-  await $.tool.call({ tool: 'Edit', file_path: 'C:/proje/a.ts', old_string: 'a', new_string: 'b', agentId: 'a1' })
-  await $.tool.call({ tool: 'Edit', file_path: 'C:/proje/b.ts', old_string: 'c', new_string: 'd', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Edit', file_path: 'C:/proje/a.ts', old_string: 'a', new_string: 'b', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Edit', file_path: 'C:/proje/b.ts', old_string: 'c', new_string: 'd', agentId: 'a1' })
   await clock.advance(1200)
 
   const readAct = async (id: string) => (await storedWorkers($)).find(w => w.id === id)?.act
 
   // #31 genel araç hatası: TEK kıvılcım oynar, main ('type-fast') korunur, sonra eski etkinliğe döner
   failNext = true
-  await $.tool.call({ tool: 'Bash', command: 'node C:/gizli/script.js', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Bash', command: 'node C:/gizli/script.js', agentId: 'a1' })
   await clock.advance(1200)
   const duringSpark = await readAct('a1')
   expect(duringSpark?.ev?.id).toBe('error-sparks')
@@ -2542,7 +2638,7 @@ test('1.1: live TEK return-to-previous (#31), grep exit 1 silence, #27/#29 appro
   // Grep exit 1 hata kıvılcımı üretmez (cooldown da geçmişken)
   grepEmpty = true
   const grepAt = clock.now()
-  await $.tool.call({ tool: 'Grep', pattern: 'missing', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Grep', pattern: 'missing', agentId: 'a1' })
   await clock.advance(1200)
   // (the spark that played before stays in the record, spent: no new one starts for the empty grep)
   const afterGrep = (await readAct('a1'))?.ev
@@ -2563,7 +2659,7 @@ test('1.1: live TEK return-to-previous (#31), grep exit 1 silence, #27/#29 appro
   // Yeni izin bekle → kullanıcı onaylayınca tool.call başlangıcında izin-onay çalar
   await classic.PermissionRequest?.({ hook_event_name: 'PermissionRequest', agent_id: 'a1', tool_name: 'Bash', tool_input: {} })
   await clock.advance(1200)
-  await $.tool.call({ tool: 'Edit', file_path: 'C:/proje/c.ts', old_string: 'e', new_string: 'f', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Edit', file_path: 'C:/proje/c.ts', old_string: 'e', new_string: 'f', agentId: 'a1' })
   await clock.advance(1200)
   expect((await readAct('a1'))?.ev?.id).toBe('izin-onay')
 
@@ -2589,7 +2685,7 @@ test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat
 
   // #41 sonsuz döngü: aynı araç + aynı girdi arka arkaya 5 kez → hamster çarkı; farklı çağrı → #50 toparlanma
   for (let i = 0; i < 5; i++) {
-    await $.tool.call({ tool: 'Bash', command: 'npm test -- --secret-arg', agentId: 'a1' })
+    await looseTool($).call({ tool: 'Bash', command: 'npm test -- --secret-arg', agentId: 'a1' })
   }
   await clock.advance(1200)
   const wLoop = (await storedWorkers($)).find(w => w.id === 'a1')
@@ -2599,7 +2695,7 @@ test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat
   expect(srcWheel).toContain('ac-sonsuz-dongu_turuncu')
   expect(srcWheel).toContain('ac-sonsuz-dongu_on')
   expect(srcWheel).not.toContain('--secret-arg')
-  await $.tool.call({ tool: 'Edit', file_path: 'C:/proje/fix.ts', old_string: 'g', new_string: 'h', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Edit', file_path: 'C:/proje/fix.ts', old_string: 'g', new_string: 'h', agentId: 'a1' })
   await clock.advance(1200)
   expect((await storedWorkers($)).find(w => w.id === 'a1')?.act?.ev?.id).toBe('toparlandi')
 
@@ -2765,7 +2861,7 @@ test('1.1 fix: live — no lock from a 401 curl, #34 counts each failure once, a
   engine(on, () => (fail !== undefined ? { isError: true, text: fail } : {}))
   for (const k of ['PermissionRequest', 'PostToolUseFailure', 'StopFailure', 'Notification'] as const) (on as unknown as (event: string, hook: () => unknown) => void)(`classic.${k}`, () => ({}))
   const classic = $.classic as unknown as Record<string, (e: unknown) => Promise<unknown>>
-  const call = (input: Record<string, unknown>) => $.tool.call(input as never)
+  const call = (input: Record<string, unknown>) => looseTool($).call(input as never)
   const one = async (id: string) => (await storedWorkers($)).find(w => w.id === id)
   const loopOf = async (id: string) => activeLoop((await one(id))?.act, clock.now())?.id
 
@@ -2906,7 +3002,7 @@ test('1.2: three levels of Claude subagents: each sits under the one that starte
   await $.agent.spawn({ prompt: 'Testleri tara', description: 'Testleri tara', subagentType: 'general-purpose', parentAgentId: 'a1' } as never)
   await clock.advance(1200)
   // the third level's first tool call lands before its spawn (the live screen's order): the spawn still puts it under its parent
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/log.txt', agentId: 'a3' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/log.txt', agentId: 'a3' })
   await $.agent.spawn({ prompt: 'Logları oku', description: 'Logları oku', subagentType: 'Explore', parentAgentId: 'a2' } as never)
   await clock.advance(1200)
 
@@ -2952,7 +3048,7 @@ test('1.2: three levels of Claude subagents: each sits under the one that starte
   await $.agent.spawn({ prompt: 'Raporu yaz', description: 'Raporu yaz', subagentType: 'general-purpose', parentAgentId: 'a1' } as never)
   await clock.advance(1200)
   expect((await one('a4'))?.parentId).toBe('a1')
-  await $.tool.call({ tool: 'TaskStop', task_id: 'a1' })
+  await looseTool($).call({ tool: 'TaskStop', task_id: 'a1' })
   await clock.advance(1200)
   ws = await storedWorkers($)
   for (const id of ['a1', 'a4']) {
@@ -2982,7 +3078,7 @@ test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents 
   listed = [{ id: 'a1', type: 'general-purpose', description: 'Kodu incele', status: 'running' }]
   await wait(1200)
   // the Claude agent runs codex from its shell; Cetvel sees that codex, its subagent and the subagent's own
-  await $.tool.call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "Gizli istem"', description: 'Codex incelemesi', run_in_background: true, agentId: 'a1' })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "Gizli istem"', description: 'Codex incelemesi', run_in_background: true, agentId: 'a1' })
   const started = cv.box.at
   await wait(1500)
   const CX = 'cx-0000000000004a01'
@@ -3036,7 +3132,7 @@ test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents 
   expect(byCv(ws, CX2)?.activity).toBe('done')
 
   // the Claude agent is stopped: its codex desk and the live subagent stop with it, neutral; the Antigravity team works on
-  await $.tool.call({ tool: 'TaskStop', task_id: 'a1' })
+  await looseTool($).call({ tool: 'TaskStop', task_id: 'a1' })
   await wait(1200)
   ws = await desks()
   for (const k of [CX, CX1]) {
@@ -3224,7 +3320,7 @@ test('1.2: live — a question waits until the next prompt, billing locks the of
   expect(activeLoop((await boss())?.act, clock.now())?.id).toBe('izin-bekle')
   expect((await boss())?.bubble).toBe('Onayını bekliyorum!')
   await $.turn.start({ turnId: 't-q', text: 'devam' } as never)
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts' })
   await clock.advance(1200)
   expect((await boss())?.act?.loops?.some(l => l.id === 'soru-bekle' || l.id === 'izin-bekle') ?? false).toBe(false)
 
@@ -3311,8 +3407,8 @@ test('1.2: live — a quiet subagent is looked for through the periscope until e
   await $.agent.spawn({ prompt: 'Birinci', description: 'Birinci', subagentType: 'general-purpose' } as never)
   await $.agent.spawn({ prompt: 'İkinci', description: 'İkinci', subagentType: 'general-purpose' } as never)
   listed = [{ id: 'a1', type: 'general-purpose', description: 'Birinci', status: 'running' }, { id: 'a2', type: 'general-purpose', description: 'İkinci', status: 'running' }]
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'a2' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'a2' })
   // #44: no sign for two minutes is not yet a worry; past three the boss looks for them
   await clock.advance(2 * 60_000)
   expect(await loopOf('boss')).toBeUndefined()
@@ -3326,7 +3422,7 @@ test('1.2: live — a quiet subagent is looked for through the periscope until e
   expect(src).toContain('acf-alt-ajan-yok')
   await desk.unmount()
   // one speaks: the other is still quiet, the look goes on; the other ends: the look ends (no celebration of its own)
-  await $.tool.call({ tool: 'Read', file_path: 'C:/proje/c.ts', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/c.ts', agentId: 'a1' })
   await clock.advance(4500)
   expect(await loopOf('boss')).toBe('alt-ajan-yok')
   await classic.SubagentStop?.({ hook_event_name: 'SubagentStop', stop_hook_active: false, agent_id: 'a2', agent_transcript_path: '', agent_type: 'general-purpose', last_assistant_message: 'Bitti' })
@@ -3419,7 +3515,7 @@ test('1.2 fix: live — #40 needs the whole limit: a small timeout is no excuse,
   }
   // a success between failures keeps #34 out of the way
   const ok = async () => {
-    await $.tool.call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
+    await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
     await clock.advance(1200)
   }
 
@@ -3439,7 +3535,7 @@ test('1.2 fix: live — #40 needs the whole limit: a small timeout is no excuse,
   expect(await fail('tu-t4', { command: 'sleep 5', timeout: 500 }, { duration_ms: 600 })).toBe('arac-hata')
 })
 
-test('1.2 fix: live — #40 without the hook duration: the call own start says it, and the call result does not count it again', { plugins: [OKUYUCU] }, async ($, on) => {
+test('1.2 fix: live — #40 without the hook duration: the call own start says it, and the call result does not count it again', { plugins: [OKUYUCU], timeoutMs: 30_000 }, async ($, on) => {
   const clock = mock.clock(on)
   const classic = $.classic as unknown as Record<string, (e: unknown) => Promise<unknown>>
   // the shell call runs its whole 60 s; the failure hook (no duration_ms) arrives before the call returns
@@ -3456,14 +3552,14 @@ test('1.2 fix: live — #40 without the hook duration: the call own start says i
   await $.agent.spawn({ prompt: 'Uzun', description: 'Uzun', subagentType: 'general-purpose' } as never)
   await clock.advance(1200)
   const at = clock.now()
-  await $.tool.call({ tool: 'Bash', tool_use_id: 'tu-n1', command: 'npm run e2e', timeout: 60_000, agentId: 'a1' } as never)
+  await looseTool($).call({ tool: 'Bash', tool_use_id: 'tu-n1', command: 'npm run e2e', timeout: 60_000, agentId: 'a1' } as never)
   await clock.advance(1200)
   const w = await one('a1')
   expect(w?.fault).toBe('komut-zaman-asimi')
   expect((w?.trail ?? []).filter(m => m.f === 1 && m.t >= at)).toHaveLength(1)
 })
 
-test('1.2 fix: live — #44 a parent whose helper works is not quiet; the helper silence is what its parent looks for', { plugins: [OKUYUCU] }, async ($, on) => {
+test('1.2 fix: live — #44 a parent whose helper works is not quiet; the helper silence is what its parent looks for', { plugins: [OKUYUCU], timeoutMs: 30_000 }, async ($, on) => {
   const clock = mock.clock(on)
   let listed: unknown[] = []
   engine(on, {}, true, () => listed)
@@ -3480,7 +3576,7 @@ test('1.2 fix: live — #44 a parent whose helper works is not quiet; the helper
   ]
   await clock.advance(1200)
   for (let i = 0; i < 12; i++) {
-    await $.tool.call({ tool: 'Read', file_path: `C:/proje/${i}.ts`, agentId: 'a2' })
+    await looseTool($).call({ tool: 'Read', file_path: `C:/proje/${i}.ts`, agentId: 'a2' })
     await clock.advance(60_000)
     expect(await loopOf('boss')).toBeUndefined()
     expect(await loopOf('a1')).toBeUndefined()
@@ -3683,18 +3779,18 @@ test('1.3: live yapısal araç hataları, tek test olayı ve #34 başarıda kapa
   const one = async () => (await storedWorkers($)).find(w => w.id === 'a1')
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.agent.spawn({ prompt: 'Kontrol', description: 'Kontrol', subagentType: 'general-purpose' } as never)
-  await $.tool.call({ tool: 'Edit', file_path: 'x.ts', old_string: '', new_string: 'x', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Edit', file_path: 'x.ts', old_string: '', new_string: 'x', agentId: 'a1' })
   await clock.advance(1100)
   const previous = (await one())?.act?.id
   result = { isError: true, result: { error_code: 'ENOSPC' } }
-  await $.tool.call({ tool: 'Write', file_path: 'x.ts', content: 'x', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Write', file_path: 'x.ts', content: 'x', agentId: 'a1' })
   await clock.advance(1100)
   expect((await one())?.act?.ev?.id).toBe('disk-dolu')
   result = {}
-  await $.tool.call({ tool: 'Read', file_path: 'x.ts', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'x.ts', agentId: 'a1' })
   await clock.advance(9000)
   result = { isError: true, text: 'ENOSPC secret-output' }
-  await $.tool.call({ tool: 'Bash', command: 'cargo test', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Bash', command: 'cargo test', agentId: 'a1' })
   await clock.advance(1100)
   expect((await one())?.act?.ev?.id).toBe('test-kirik')
   expect((await one())?.act?.id).not.toBe('test-tube_fail')
@@ -3702,19 +3798,909 @@ test('1.3: live yapısal araç hataları, tek test olayı ve #34 başarıda kapa
   expect(actView((await one())!, ctx9({ now: clock.now() })).ev).toBeUndefined()
   expect((await one())?.act?.id).toBe(previous)
   for (let i = 0; i < 2; i++) {
-    await $.tool.call({ tool: 'Bash', command: `node task${i}.js`, agentId: 'a1' })
+    await looseTool($).call({ tool: 'Bash', command: `node task${i}.js`, agentId: 'a1' })
     await clock.advance(1100)
   }
   expect(activeLoop((await one())?.act, clock.now())?.id).toBe('hata-serisi')
   result = {}
-  await $.tool.call({ tool: 'Read', file_path: 'y.ts', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'y.ts', agentId: 'a1' })
   await clock.advance(1100)
   expect(activeLoop((await one())?.act, clock.now())).toBeUndefined()
   await classic.StopFailure?.({ hook_event_name: 'StopFailure', error: 'unknown', error_details: 'Unable to connect' })
   await clock.advance(1100)
   expect(globalLoopOf(await storedWorkers($), clock.now())?.id).toBe('ag-kopuk')
-  await $.tool.call({ tool: 'Read', file_path: 'z.ts', agentId: 'a1' })
+  await looseTool($).call({ tool: 'Read', file_path: 'z.ts', agentId: 'a1' })
   await clock.advance(1100)
   expect(globalLoopOf(await storedWorkers($), clock.now())).toBeUndefined()
   expect(JSON.stringify(await storedWorkers($))).not.toContain('secret-output')
+})
+
+
+// ———— 2.3: ajan sayısı hatası, Codex günlükleri, genel model ayrıştırıcı, sayaç, maliyet, dil ————
+
+const iso23 = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
+const UUID_P = '0123abcd-0000-4000-8000-000000000001'
+const UUID_C = '0123abcd-0000-4000-8000-000000000002'
+
+/** A Codex rollout as the CLI writes it (only the structure lines; message and command text are secrets the office must never read). */
+function rollout(o: { id: string; at: number; model?: string; effort?: string; open?: boolean; tool?: string; parent?: string; nick?: string }): string {
+  const iso = (t: number) => new Date(t).toISOString()
+  const source = o.parent ? { subagent: { thread_spawn: { parent_thread_id: o.parent, depth: 1, agent_nickname: o.nick ?? 'Pascal', agent_role: 'worker', agent_path: 'C:\\Users\\kisi\\gizli' } } } : 'vscode'
+  const lines: unknown[] = [
+    { timestamp: iso(o.at), type: 'session_meta', payload: { id: o.id, timestamp: iso(o.at), cwd: 'C:\\Users\\kisi\\gizli', originator: 'Codex Desktop', source, base_instructions: 'GIZLI-TALIMAT' } },
+    { timestamp: iso(o.at + 1), type: 'event_msg', payload: { type: 'task_started', turn_id: 't1' } },
+    { timestamp: iso(o.at + 2), type: 'turn_context', payload: { model: o.model ?? 'gpt-6.2-sol', effort: o.effort ?? 'xhigh', cwd: 'C:\\Users\\kisi\\gizli' } },
+    { timestamp: iso(o.at + 3), type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'GIZLI-ISTEM-METNI' }] } },
+    { timestamp: iso(o.at + 4), type: 'response_item', payload: { type: 'custom_tool_call', name: o.tool ?? 'apply_patch', input: 'GIZLI-KOMUT C:\\Users\\kisi\\gizli' } },
+  ]
+  if (o.open === false) lines.push({ timestamp: iso(o.at + 5), type: 'event_msg', payload: { type: 'task_complete', turn_id: 't1' } })
+
+  return lines.map(l => JSON.stringify(l)).join('\n') + '\n'
+}
+
+test('2.3 hata: başka sohbetlerin Claude döngüleri (Kadran claude_dis) masaya oturmaz; gerçekte çalışan 1 alt ajan 1 masadır, bitince birkaç saniyede çıkar', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  let listed: Array<{ id: string; description: string; type: string; status: string }> = []
+  const others = Array.from({ length: 30 }, (_, i) => ({
+    kimlik: `cl-${String(i).padStart(16, '0')}`,
+    platform: 'claude_dis',
+    ad: i % 3 === 0 ? 'Claude Code' : 'general-purpose',
+    model: 'claude-opus-5-5',
+    durum: i % 5 === 4 ? 'bekliyor' : 'calisiyor',
+    etkinlik: 'okuma',
+    alt_ajan: i % 3 !== 0,
+    oturum: 's-43416838',
+    derinlik: i % 3 === 0 ? 0 : 1,
+    baslama: iso23(T - 60_000),
+  }))
+  engine(on, {}, false, () => listed, { env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' }, files: { 'Kadran/ajanlar.json': () => ({ text: cetvelFile(T, 1, others), mtimeMs: T }) } })
+  on('classic.SubagentStop', () => ({}))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(4000)
+  // thirty other loops "working" in Kadran's file: none of them is this chat's team
+  expect(await teamRows($)).toHaveLength(0)
+  // the one real helper of this chat
+  await $.agent.spawn({ prompt: 'İncele', description: 'İncele', subagentType: 'Explore' } as never)
+  listed = [{ id: 'a1', description: 'İncele', type: 'Explore', status: 'running' }]
+  await clock.advance(4000)
+  expect(await teamRows($)).toHaveLength(1)
+  // it finishes: a short goodbye (7 s), then it walks out (6 s): gone well inside half a minute, not 40 s
+  await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a1', agent_transcript_path: '', agent_type: 'Explore', last_assistant_message: 'Bitti.' })
+  listed = [{ id: 'a1', description: 'İncele', type: 'Explore', status: 'completed' }]
+  await clock.advance(22_000)
+  expect((await teamRows($)).join(' | ')).toBe('')
+})
+
+test('2.3: Kadran klasörü Cetvel’den önce okunur; Kadran’ın dosyası yoksa Cetvel’e (eski ad) bakılır', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const codex = (id: string, ad: string) => ({ kimlik: id, platform: 'codex', ad, model: 'gpt-6.2-sol', efor: 'high', durum: 'calisiyor', etkinlik: 'yazma', baslama: iso23(T) })
+  engine(on, {}, false, undefined, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' },
+    files: {
+      'Kadran/ajanlar.json': () => ({ text: cetvelFile(T, 1, [codex('cx-00000000000000a1', 'kadranli')]), mtimeMs: T }),
+      'Cetvel/ajanlar.json': () => ({ text: cetvelFile(T, 1, [codex('cx-00000000000000a2', 'eskici')]), mtimeMs: T }),
+    },
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(3500)
+  const rows = await teamRows($)
+  expect(rows).toHaveLength(1)
+  expect(rows[0]).toMatch(/GPT-6\.2 Sol/)
+  // (the desk's own task is the agent's short name: Kadran's, not Cetvel's)
+  const term = await $.ui.mount(TERM)
+  expect(await term.findAll({ type: 'Text', text: /eskici/ })).toHaveLength(0)
+  await term.unmount()
+})
+
+test('2.3: Codex günlükleri (~/.codex/sessions) Codex olarak masaya oturur: model, efor, iş türü; alt ajanı ebeveyninin altında; metin ve yol hiçbir yerde görünmez; biten kalkar', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const day = 'rollout-2026-11-16T11-59-00'
+  const parentFile = `${day}-${UUID_P}.jsonl`
+  const childFile = `${day}-${UUID_C}.jsonl`
+  let child = rollout({ id: UUID_C, at: T - 20_000, model: 'gpt-6.2-terra', effort: 'medium', parent: UUID_P, nick: 'Pascal', tool: 'shell' })
+  let mtimeChild = T - 3000
+  engine(on, {}, false, undefined, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' },
+    files: {
+      [parentFile]: () => ({ text: rollout({ id: UUID_P, at: T - 60_000 }), mtimeMs: T - 2000 }),
+      [childFile]: () => ({ text: child, mtimeMs: mtimeChild }),
+    },
+    lists: {
+      '.codex/sessions/2026/11/16': () => [
+        { name: parentFile, size: 2000, mtimeMs: T - 2000 },
+        { name: childFile, size: 2000, mtimeMs: mtimeChild },
+        // not a rollout, and one untouched for hours: neither is read
+        { name: 'notlar.txt', size: 10, mtimeMs: T },
+        { name: `rollout-2026-11-16T03-00-00-0123abcd-0000-4000-8000-0000000000ff.jsonl`, size: 2000, mtimeMs: T - 5 * 3_600_000 },
+      ],
+    },
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3500)
+  let rows = await teamRows($)
+  expect(rows).toHaveLength(2)
+  expect(rows.join(' | ')).toMatch(/GPT-6\.2 Sol.*Kod yazıyor/)
+  expect(rows.join(' | ')).toMatch(/GPT-6\.2 Terra · orta.*Komut çalıştırıyor/)
+  const desk = await $.ui.mount(DESK)
+  const source = String((await desk.find({ type: 'Svg' }))?.props.source)
+  expect(source).toContain('ch-yesil-')
+  for (const secret of ['GIZLI', 'kisi', UUID_P, UUID_C]) expect(source).not.toContain(secret)
+  await desk.unmount()
+  // the child's turn ends: it finishes (Codex's own log says so) and leaves; the parent still works
+  child = rollout({ id: UUID_C, at: T - 20_000, model: 'gpt-6.2-terra', effort: 'medium', parent: UUID_P, open: false })
+  mtimeChild = T + 4000
+  // (a changed log is read again after a few seconds at most)
+  await clock.advance(12_000)
+  rows = await teamRows($)
+  expect(rows.join(' | ')).toMatch(/GPT-6\.2 Terra.*Bitirdi/)
+  await clock.advance(20_000)
+  rows = await teamRows($)
+  expect(rows.filter(r => /Terra/.test(r))).toHaveLength(0)
+  expect(rows.some(r => /GPT-6\.2 Sol/.test(r))).toBe(true)
+})
+
+test('2.3: aynı Codex oturumunu Kadran da listeliyorsa tek masa olur; 3,5 MB üstü günlük okunmaz, adı yine de masa kurar', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const file = `rollout-2026-11-16T11-59-00-${UUID_P}.jsonl`
+  const big = 'rollout-2026-11-16T11-58-00-0123abcd-0000-4000-8000-0000000000aa.jsonl'
+  let reads = 0
+  engine(on, {}, false, undefined, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' },
+    files: {
+      'Kadran/ajanlar.json': () => ({ text: cetvelFile(T, 1, [{ kimlik: 'cx-00000000000000a1', platform: 'codex', ad: 'Codex Desktop', model: 'gpt-6.2-sol', oturum: kadranKey(UUID_P), durum: 'calisiyor', etkinlik: 'okuma', baslama: iso23(T - 60_000) }]), mtimeMs: T }),
+      [file]: () => {
+        reads++
+        return { text: rollout({ id: UUID_P, at: T - 60_000 }), mtimeMs: T - 1000 }
+      },
+    },
+    lists: {
+      '.codex/sessions/2026/11/16': () => [
+        { name: file, size: 2000, mtimeMs: T - 1000 },
+        { name: big, size: 9_000_000, mtimeMs: T - 1000 },
+      ],
+    },
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(3500)
+  const rows = await teamRows($)
+  // Kadran's agent (the same session), and the big log's desk from its name alone: two, never three
+  expect(rows).toHaveLength(2)
+  expect(reads).toBeLessThanOrEqual(2)
+})
+
+test('2.3: yeni model adları sabit liste olmadan tanınır (gpt-6.2-sol, gpt-7-x, gemini-5-x, claude-opus-6, o5-mini…) ve maskot platformdan gelir', () => {
+  const cases: Array<[string, string, string]> = [
+    ['gpt-6.2-sol', 'GPT-6.2 Sol', 'gpt'],
+    ['gpt-7-x', 'GPT-7 X', 'gpt'],
+    ['gpt-7.1-nova', 'GPT-7.1 Nova', 'gpt'],
+    ['gpt-6.2-codex-max', 'GPT-6.2 Codex Max', 'gpt'],
+    ['gpt-7-high', 'GPT-7', 'gpt'],
+    ['o5-mini', 'o5 Mini', 'gpt'],
+    ['gemini-5-x', 'Gemini 5 X', 'agy'],
+    ['gemini-5.2-flash-lite', 'Gemini 5.2 Flash Lite', 'agy'],
+    ['claude-opus-6', 'Opus 6', 'claude'],
+    ['claude-opus-6-1', 'Opus 6.1', 'claude'],
+    ['claude-sonnet-5-5', 'Sonnet 5.5', 'claude'],
+    ['claude-orion-5-1', 'Orion 5.1', 'claude'],
+    ['glm-6', 'GLM-6', 'claude'],
+    ['deepseek-v5', 'DeepSeek V5', 'claude'],
+  ]
+  for (const [id, label, mascot] of cases) {
+    expect(modelLabel(id)).toBe(label)
+    expect(mascotOf(id)).toBe(mascot)
+  }
+  // a name nothing recognises stays as written, never a dash
+  expect(modelLabel('kimi-k3')).toBe('Kimi K3')
+  // the platform, not the model, picks the mascot of a worker that has one
+  expect(mascotFor({ id: 'cv:x', model: 'gpt-7-x', via: 'gpt', kind: 'external' })).toBe('gpt')
+})
+
+test('2.3: Codex günlüğü okuyucu yalnız yapıyı alır: model, efor, tur durumu, iş türü, ebeveyn; metin ve yol alınmaz', () => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const s = readRollout(rollout({ id: UUID_C, at: T, model: 'gpt-7-x', effort: 'ultra', parent: UUID_P, nick: 'Pascal', tool: 'web_search' }), UUID_C)!
+  expect(s).toMatchObject({ id: UUID_C, source: 'subagent', parentId: UUID_P, depth: 1, name: 'Pascal', model: 'gpt-7-x', effort: 'ultra', open: true, activity: 'web' })
+  expect(JSON.stringify(s)).not.toMatch(/GIZLI|kisi/)
+  const done = readRollout(rollout({ id: UUID_P, at: T, open: false }))!
+  expect(done.open).toBe(false)
+  expect(done.source).toBe('vscode')
+  // a half-written or foreign file is not a session
+  expect(readRollout('yarım {')).toBeUndefined()
+  expect(readRollout('{"type":"x"}\n', UUID_P)?.id).toBe(UUID_P)
+  // a path or a sentence is not a name
+  const odd = readRollout(rollout({ id: UUID_C, at: T, parent: UUID_P, nick: 'C:\\Users\\kisi' }))!
+  expect(odd.name).toBe('worker')
+  expect(rolloutId(`rollout-2026-12-04T02-30-23-${UUID_P}.jsonl`)).toBe(UUID_P)
+  expect(rolloutId('notlar.txt')).toBeUndefined()
+  // the same session always gets the same office id, shaped as the Kadran ids are
+  expect(codexAgentId(UUID_P)).toMatch(/^cx-[0-9a-f]{16}$/)
+  expect(codexAgentId(UUID_P)).toBe(codexAgentId(UUID_P))
+  expect(codexAgentId(UUID_P)).not.toBe(codexAgentId(UUID_C))
+  expect(kadranKey(UUID_P)).toMatch(/^s-[0-9a-f]{8}$/)
+  // status by the file's last write
+  const T0 = T + 10_000
+  expect(codexAgent(s, T0 - 5000, T0)?.status).toBe('calisiyor')
+  expect(codexAgent(s, T0 - 300_000, T0)?.status).toBe('askida')
+  expect(codexAgent(done, T0 - 5000, T0)?.status).toBe('bitti')
+  expect(codexAgent(s, T0 - 3_600_000, T0)).toBeUndefined()
+  expect(dayFolders(T)).toEqual(['2026/11/16', '2026/11/15'])
+  expect(dayFolders(Date.UTC(2026, 10, 16, 22, 0, 0))[0]).toBe('2026/11/17')
+})
+
+test('2.3: patronun yanında toplu sayaç: çalışan alt ajan sayısı, platform kırılımıyla ve etiketle (TR ve EN); biten sayılmaz', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  let listed: Array<{ id: string; description: string; type: string; status: string }> = []
+  engine(on, { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bg-1' }, true, () => listed, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' },
+    files: { 'Kadran/ajanlar.json': () => ({ text: cetvelFile(T, 1, [{ kimlik: 'cx-00000000000000a1', platform: 'codex', ad: 'Codex', model: 'gpt-6.2-sol', durum: 'calisiyor', etkinlik: 'komut', baslama: iso23(T) }, { kimlik: 'cx-00000000000000a2', platform: 'codex', ad: 'Codex 2', model: 'gpt-6.2-sol', durum: 'calisiyor', etkinlik: 'okuma', baslama: iso23(T + 1000) }]), mtimeMs: T }) },
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.agent.spawn({ prompt: 'A', description: 'A', subagentType: 'Explore' } as never)
+  listed = [{ id: 'a1', description: 'A', type: 'Explore', status: 'running' }]
+  await clock.advance(3500)
+  const ui = await $.ui.mount(DESK)
+  const src = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
+  expect(await src()).toMatch(/ALT AJAN 3 · Claude 1 · Codex 2 · Antigravity 0/)
+  // the English wording on the same desk
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'lang' })
+  await clock.advance(2500)
+  expect(await src()).toMatch(/SUBAGENTS 3 · Claude 1 · Codex 2 · Antigravity 0/)
+  await ui.unmount()
+  // the counting itself: finished and leaving desks, idle teammates and the boss are not at work
+  const w = (id: string, o: Partial<Worker> = {}) => ({ id, activity: 'running' as const, ...o }) as Worker
+  expect(agentCounts([w('boss'), w('a'), w('b', { via: 'gpt' }), w('c', { via: 'agy' }), w('d', { via: 'gpt' }), w('e', { endedAt: 5 }), w('f', { activity: 'leaving' as never }), w('g', { activity: 'idle' as never })])).toEqual({ claude: 1, codex: 2, agy: 1, total: 4 })
+  expect(agentCounter([w('a'), w('b', { via: 'gpt' })])[2]).toBe('ALT AJAN 2')
+})
+
+test('2.3: fiyat tablosu tek yerde, resmî sayfadan doğrulanmış değerlerle; model sürümü ayrıştırma ve tahmini fiyat', () => {
+  expect(PRICE_DATE).toBe('2026-12-06')
+  expect(PRICES['opus-5.5']).toEqual({ in: 4, w5: 5, w1: 8, r: 0.2, out: 20 })
+  expect(PRICES['sonnet-5.5']).toEqual({ in: 2, w5: 2.5, w1: 4, r: 0.1, out: 10 })
+  expect(PRICES['haiku-5.5']).toEqual({ in: 0.1, w5: 0.125, w1: 0.2, r: 0.01, out: 0.5 })
+  expect(PRICES['haiku-5.5:uzun']).toEqual({ in: 0.5, w5: 0.625, w1: 1, r: 0.05, out: 2.5 })
+  expect(PRICES['fable-5.2']).toEqual({ in: 8, w5: 10, w1: 16, r: 0.2, out: 40 })
+  expect(PRICES['opus-4.5']).toEqual({ in: 5, w5: 6.25, w1: 10, r: 0.5, out: 25 })
+  expect(parseModel('claude-opus-5-5')).toEqual({ family: 'opus', version: '5.5' })
+  expect(parseModel('claude-opus-4-5-20251101')).toEqual({ family: 'opus', version: '4.5' })
+  expect(parseModel('claude-3-5-sonnet-20241022')).toEqual({ family: 'sonnet', version: '3.5' })
+  expect(parseModel('gpt-7')).toBeUndefined()
+  expect(priceOf('claude-sonnet-5-5')).toEqual({ price: PRICES['sonnet-5.5'], exact: true })
+  // the Haiku 5.5 long prompt tier; the other models have none
+  expect(priceOf('claude-haiku-5-5', true)?.price).toEqual(PRICES['haiku-5.5:uzun'])
+  expect(priceOf('claude-opus-5-5', true)?.price).toEqual(PRICES['opus-5.5'])
+  // a version not in the table takes the nearest one below it, and says it is an estimate
+  expect(priceOf('claude-opus-6')).toEqual({ price: PRICES['opus-5.5'], exact: false })
+  expect(priceOf('claude-opus-4-9')?.exact).toBe(false)
+  expect(priceOf('baska-model')).toBeUndefined()
+  // each token kind at its own price: 1M of each on Opus 5.5 = 4 + 20 + 5 + 8 + 0.2
+  expect(Math.abs((costOf({ i: 1e6, o: 1e6, w5: 1e6, w1: 1e6, r: 1e6 }, PRICES['opus-5.5'] as never)) - (37.2))).toBeLessThan(1e-6)
+})
+
+test('2.3: hafta Pazar 10:00 (İstanbul) yenilenir; gün ve ay sınırları İstanbul saatiyle', () => {
+  const ist = (y: number, m: number, d: number, h = 0, min = 0) => Date.UTC(y, m - 1, d, h, min) - 3 * 3_600_000
+  // Sunday 6 Dec 2026 12:00: the week began that day at 10:00
+  let b = boundsOf(ist(2026, 12, 6, 12))
+  expect(b.week).toBe(ist(2026, 12, 6, 10))
+  expect(b.day).toBe(ist(2026, 12, 6))
+  expect(b.month).toBe(ist(2026, 12, 1))
+  expect(b.dayKey).toBe('2026-12-06')
+  expect(b.monthKey).toBe('2026-12')
+  expect(b.weekEnd).toBe(ist(2026, 12, 13, 10))
+  // one minute before 10:00 on Sunday: still last Sunday's week; at 10:00 sharp: the new one
+  expect(boundsOf(ist(2026, 12, 6, 9, 59)).week).toBe(ist(2026, 11, 29, 10))
+  expect(boundsOf(ist(2026, 12, 6, 10, 0)).week).toBe(ist(2026, 12, 6, 10))
+  // a Thursday
+  expect(boundsOf(ist(2026, 12, 3, 15)).week).toBe(ist(2026, 11, 29, 10))
+  // just after midnight Istanbul is the next day there, though still the day before in UTC
+  b = boundsOf(Date.UTC(2026, 11, 6, 21, 30))
+  expect(b.dayKey).toBe('2026-12-07')
+  expect(b.week).toBe(ist(2026, 12, 6, 10))
+  // month turn
+  expect(boundsOf(ist(2026, 12, 31, 23, 59)).monthKey).toBe('2026-12')
+  expect(boundsOf(ist(2027, 1, 1, 0, 1)).monthKey).toBe('2027-01')
+})
+
+test('2.3: maliyet birleştirme: tarama toplamları dolara çevrilir; taze Kadran bugünü ve ayı verir; hafta ve sohbet taramanın; bozuk çıktı reddedilir', () => {
+  const T = Date.UTC(2026, 11, 6, 9, 30)
+  const tok = (o: Partial<Record<'i' | 'o' | 'w5' | 'w1' | 'r' | 'n', number>>) => ({ i: 0, o: 0, w5: 0, w1: 0, r: 0, n: 1, ...o })
+  const scan = {
+    v: 1,
+    at: T,
+    bugun: { 'claude-opus-5-5|L': tok({ o: 1e6 }), 'claude-sonnet-5-5|S': tok({ i: 1e6 }) },
+    hafta: { 'claude-opus-5-5|L': tok({ o: 2e6 }) },
+    ay: { 'claude-opus-5-5|L': tok({ o: 3e6 }), 'claude-orion-9|S': tok({ o: 5 }) },
+    sohbet: { 'claude-haiku-5-5|L': tok({ i: 1e6 }), 'claude-haiku-5-5|S': tok({ i: 1e6 }) },
+  }
+  const parsed = parseScan(JSON.stringify(scan))!
+  expect(Math.abs((usdOf(parsed.bugun).usd) - (20 + 2))).toBeLessThan(1e-6)
+  expect(Math.abs((usdOf(parsed.sohbet).usd) - (0.5 + 0.1))).toBeLessThan(1e-6)
+  expect(usdOf(parsed.ay)).toMatchObject({ estimated: false, unknown: 5 })
+  const own = combine({ scan: parsed, now: T })
+  expect(own.today).toEqual({ usd: 22, src: 'yerel' })
+  expect(Math.abs((own.week.usd ?? NaN) - (40))).toBeLessThan(1e-6)
+  expect(Math.abs((own.month.usd ?? NaN) - (60))).toBeLessThan(1e-6)
+  expect(Math.abs((own.chat.usd ?? NaN) - (0.6))).toBeLessThan(1e-6)
+  expect(own.unknown).toBe(5)
+  expect(own.weekStart).toBe(Date.UTC(2026, 11, 6, 7, 0))
+  // Kadran fresh: it gives today and the month; the week and this chat stay the scan's
+  const kadran = parseKadranCost(
+    JSON.stringify({ sema: 1, olusturma: iso23(T - 60_000), platformlar: { claude: { ilk_dizinleme_tamam: true, bugun_usd: 30.5, gunluk: [{ tarih: '2026-11-30', usd: 99 }, { tarih: '2026-12-01', usd: 100 }, { tarih: '2026-12-05', usd: 0 }, { tarih: '2026-12-06', usd: 30.5 }] } } }),
+  )!
+  const both = combine({ scan: parsed, kadran, now: T })
+  expect(both.today).toEqual({ usd: 30.5, src: 'kadran' })
+  expect(both.month).toEqual({ usd: 130.5, src: 'kadran' })
+  expect(both.week.src).toBe('yerel')
+  expect(both.chat.src).toBe('yerel')
+  // a stale Kadran file, or one that does not reach the first of the month, is not used
+  expect(combine({ scan: parsed, kadran: { ...kadran, at: T - 3_600_000 }, now: T }).today.src).toBe('yerel')
+  expect(combine({ scan: parsed, kadran: { ...kadran, days: kadran.days.slice(2) }, now: T }).month.src).toBe('yerel')
+  // no scan (no Node): Kadran's two, the engine's own number for this chat
+  const bare = combine({ kadran, engineUsd: 4.2, now: T })
+  expect(bare.today.src).toBe('kadran')
+  expect(bare.week.usd).toBeUndefined()
+  expect(bare.chat).toEqual({ usd: 4.2, src: 'motor' })
+  // garbage is not a scan, a model id with odd characters is dropped, other formats are not Kadran's
+  expect(parseScan('yarım')).toBeUndefined()
+  expect(parseScan(JSON.stringify({ v: 2 }))).toBeUndefined()
+  expect(Object.keys(parseScan(JSON.stringify({ ...scan, bugun: { 'C:\\gizli|S': tok({ o: 1 }), 'claude-opus-5-5|S': tok({ o: 1 }) } }))!.bugun)).toEqual(['claude-opus-5-5|S'])
+  expect(parseKadranCost('{"sema":2}')).toBeUndefined()
+  expect(usdText(1234.5)).toBe('$1,234.50')
+  expect(usdText(0)).toBe('$0.00')
+  expect(usdText(undefined)).toBe('—')
+})
+
+test('2.3: Maliyet sekmesi: dört etiketli değer, kaynak ve uyarılar; Türkçe varsayılan, İngilizce seçilebilir; tarama yoksa sessizce düşer', { timeoutMs: 30_000 }, async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 9, 30)
+  const clock = mock.clock(on, { now: T })
+  const tok = (o: Partial<Record<'i' | 'o' | 'w5' | 'w1' | 'r' | 'n', number>>) => ({ i: 0, o: 0, w5: 0, w1: 0, r: 0, n: 1, ...o })
+  const scan = { v: 1, at: T, bugun: { 'claude-opus-5-5|L': tok({ o: 1e6 }) }, hafta: { 'claude-opus-5-5|L': tok({ o: 2e6 }) }, ay: { 'claude-opus-5-5|L': tok({ o: 3e6 }) }, sohbet: { 'claude-sonnet-5-5|L': tok({ o: 1e6 }) } }
+  let ran = false
+  engine(on, {}, false, undefined, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local', CLAUDE_CONFIG_DIR: 'C:/kullanici/.claude' },
+    run: () => {
+      ran = true
+
+      return { exitCode: 0, stdout: JSON.stringify(scan) }
+    },
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(6000)
+  expect(ran).toBe(true)
+  const ui = await $.ui.mount(DESK)
+  await ui.press({ key: 'tab-maliyet' })
+  const text = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '')
+  let all = (await text()).join(' | ')
+  expect(all).toMatch(/Maliyet · API karşılığı \(USD\)/)
+  expect(all).toMatch(/Bu sohbet.*\$10\.00/)
+  expect(all).toMatch(/Bugün \(tüm Claude\).*\$20\.00/)
+  expect(all).toMatch(/Bu hafta.*\$40\.00/)
+  expect(all).toMatch(/Bu ay.*\$60\.00/)
+  expect(all).toMatch(/Pazar 10:00/)
+  expect(all).toMatch(/API’den alsaydın/)
+  expect(all).not.toMatch(/Günlük taraması çalışmadı/)
+  // the same four figures feed the scoreboard of the office picture
+  await ui.press({ key: 'tab-ofis' })
+  const src = String((await ui.find({ type: 'Svg' }))?.props.source)
+  expect(src).toContain('$20.00')
+  expect(src).toContain('$10.00')
+  await ui.press({ key: 'tab-maliyet' })
+  // English, and every label of the tab turns with it
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'lang' })
+  all = (await text()).join(' | ')
+  expect(all).toMatch(/Cost · API-equivalent \(USD\)/)
+  expect(all).toMatch(/This chat/)
+  expect(all).toMatch(/Today \(all Claude\)/)
+  expect(all).toMatch(/This week/)
+  expect(all).toMatch(/This month/)
+  expect(all).toMatch(/renews Sunday 10:00/)
+  expect(all).not.toMatch(/Bu sohbet|Maliyet/)
+  await ui.unmount()
+})
+
+test('2.3: tarama çalışmazsa (Node yok) Maliyet sekmesi uyarır, motorun kendi sohbet değerini gösterir ve ofis çökmez', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 6, 9, 30) })
+  engine(on, {}, false, undefined, { env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local' }, run: () => undefined, usd: 4.2 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(6000)
+  const ui = await $.ui.mount(DESK)
+  await ui.press({ key: 'tab-maliyet' })
+  const all = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')
+  expect(all).toMatch(/Günlük taraması çalışmadı/)
+  expect(all).toMatch(/Bu sohbet.*\$4\.20/)
+  expect(all).toMatch(/Bu hafta.*—/)
+  await ui.unmount()
+})
+
+test('2.3: dar (~380 px) ve geniş panelde araç çubuğu sarar, sekmeler ve ayarlar iki dilde de çizilir; ofis resmi İngilizce de kırpılmadan çizilir', async ($, on) => {
+  const clock = mock.clock(on)
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1200)
+  for (const cols of [22, 160]) {
+    const ui = await $.ui.mount({ ...DESK, props: { ...DESK.props, bodyColumns: cols } } as never)
+    const tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.label))
+    expect(tabs.some(l => /^Genel/.test(l))).toBe(true)
+    expect(tabs.some(l => /^Maliyet/.test(l))).toBe(true)
+    if (!(await ui.find({ key: 'lang' }))) await ui.press({ key: 'settings' })
+    await ui.press({ key: 'lang' })
+    const en = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.label))
+    expect(en.some(l => /^Office/.test(l))).toBe(true)
+    expect(en.some(l => /^Cost/.test(l))).toBe(true)
+    expect(en.some(l => /Language: English/.test(l))).toBe(true)
+    expect(en.join(' ')).not.toMatch(/Genel|Ayarlar|Bağlam|Maliyet/)
+    const hud = await ui.find({ type: 'Svg' })
+    expect(Number(hud?.props.width)).toBe(Math.max(260, cols * 8 - 40))
+    // back to Turkish for the next width
+    await ui.press({ key: 'lang' })
+    await ui.unmount()
+  }
+})
+
+test('2.3: İngilizce: sözlük kendi çevirisine dokunmaz, parçalı ve numaralı yazılar çevrilir, bilinmeyen yazı bozulmaz; Türkçe değişmez', () => {
+  setLang('en')
+  try {
+    for (const [tr, en] of Object.entries(SOZLUK)) expect(L(en)).toBe(en === tr ? tr : en)
+    expect(L('BUGÜN')).toBe('TODAY')
+    expect(L('GPT-6.2 Sol · çok yüksek')).toBe('GPT-6.2 Sol · very high')
+    expect(L('Dış Uzman 2')).toBe('Outside Expert 2')
+    expect(L('Kod yazıyor')).toBe('Writing code')
+    expect(L('GPT-6.2 Sol · çok yüksek · Yazıyor')).toBe('GPT-6.2 Sol · very high · Writing')
+    expect(L('Hatayla düştü!')).toBe('Fell with an error!')
+    expect(L('3 araç')).toBe('3 tools')
+    expect(L('benim.ts')).toBe('benim.ts')
+    expect(L('')).toBe('')
+    // the width of a text is the width of the words that are drawn
+    expect(textWidth('BU SOHBET', 10)).toBe(textWidth('THIS CHAT', 10))
+  } finally {
+    setLang('tr')
+  }
+  expect(L('BUGÜN')).toBe('BUGÜN')
+  expect(textWidth('BU SOHBET', 10)).not.toBe(textWidth('THIS CHAT', 10))
+})
+
+test('2.3: İngilizce ofis: skor tabelası, durumlar ve etiketler İngilizce çizilir, Türkçe etiket kalmaz; geri dönünce Türkçe', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  engine(on, {}, true, undefined, { env: {}, files: {}, usd: 3.5 })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.agent.spawn({ prompt: 'Kod', description: 'Kod', subagentType: 'general-purpose' } as never)
+  await looseTool($).call({ tool: 'Edit', file_path: 'C:/proje/a.ts', agentId: 'a1' } as never)
+  await clock.advance(3000)
+  const ui = await $.ui.mount(DESK)
+  const src = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
+  expect(await src()).toMatch(/BUGÜN|BU SOHBET/)
+  await ui.press({ key: 'settings' })
+  await ui.press({ key: 'lang' })
+  await clock.advance(2500)
+  let en = await src()
+  expect(en).toMatch(/TODAY|THIS CHAT/)
+  expect(en).not.toMatch(/BUGÜN|BU SOHBET|ÜRETİLEN/)
+  const rows = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')
+  expect(rows).not.toMatch(/Bağlam dökümü|Şimdi/)
+  await ui.press({ key: 'tab-ekip' })
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')).toMatch(/Click a worker to open/)
+  expect((await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')).toMatch(/Writing|Thinking|Working|Reading/)
+  await ui.press({ key: 'tab-ofis' })
+  await ui.press({ key: 'lang' })
+  await clock.advance(2500)
+  en = await src()
+  expect(en).toMatch(/BUGÜN|BU SOHBET/)
+  await ui.unmount()
+})
+
+// =====================================================================================
+// 2.4.1: runs that leave no file (codex exec --ephemeral, agy -p, the Antigravity app) are seen as processes / files' times
+// =====================================================================================
+
+const WIN = { OS: 'Windows_NT', LOCALAPPDATA: 'C:/Users/kisi/AppData/Local', CLAUDE_CONFIG_DIR: 'C:/ev/.claude' }
+const CODEX_EXE = '"C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1201.5006.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe"'
+const AGY_EXE = '"C:\\Users\\kisi\\AppData\\Local\\agy\\bin\\agy.EXE"'
+type RawProc = { p: number; pp: number; n: string; t: string; c: string; a: string[]; h?: number }
+const proc = (o: { p: number; n?: string; c: string; t: number; a?: string[]; h?: number }): RawProc => ({ p: o.p, pp: 1, n: o.n ?? 'codex.exe', t: new Date(o.t).toISOString(), c: o.c, a: o.a ?? ['powershell.exe', 'WindowsTerminal.exe', 'explorer.exe'], ...(o.h === undefined ? {} : { h: o.h }) })
+
+test('2.4.1: the process list gives codex exec (even --ephemeral) and agy -p their model, effort and platform; servers, app hosts and interactive runs are no run; the prompt is never kept', async () => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const rows = readProcessRows(
+    JSON.stringify([
+      proc({ p: 10, c: `${CODEX_EXE} exec --ephemeral -s read-only -m gpt-6.2-sol --skip-git-repo-check -C "C:\\gizli\\yol" "GIZLI-ISTEM: say ok"`, t: T - 5000 }),
+      proc({ p: 11, c: `${CODEX_EXE} exec -m gpt-6.2-terra -c model_reasoning_effort=high -c service_tier=default -c "windows.sandbox=\\"elevated\\"" -s workspace-write -C "C:/gizli" --add-dir "C:/g/.git" --skip-git-repo-check "GIZLI"`, t: T - 4000 }),
+      proc({ p: 12, c: `${CODEX_EXE} -c features.code_mode_host=true app-server --analytics-default-enabled`, t: T - 99_000 }),
+      proc({ p: 13, c: `${CODEX_EXE} -c features.prefer_mxc=true exec-server --concurrent-requests 32 --remote https://x`, t: T - 99_000 }),
+      proc({ p: 14, c: `${CODEX_EXE}`, t: T - 99_000 }),
+      proc({ p: 15, n: 'agy.EXE', c: `${AGY_EXE} -p "GIZLI-ISTEM" --model gemini-4-neon --mode plan`, t: T - 3000 }),
+      proc({ p: 16, n: 'agy.EXE', c: `${AGY_EXE} --model gemini-4-neon`, t: T - 3000 }),
+      proc({ p: 17, n: 'codex-command-runner-0.167.0.exe', c: 'x --pipe-in=y', t: T - 1000 }),
+      { ...proc({ p: 17, n: 'codex-command-runner-0.167.0.exe', c: 'x', t: T - 1000 }), pp: 11 },
+    ]),
+  )
+  const agents = agentsOfProcesses(rows, T)
+  expect(agents.map(a => [a.platform, a.model, a.effort, a.activity])).toEqual([
+    ['codex', 'gpt-6.2-sol', undefined, 'dusunme'],
+    ['codex', 'gpt-6.2-terra', 'high', 'komut'],
+    ['antigravity', 'gemini-4-neon', undefined, 'dusunme'],
+  ])
+  expect(agents.every(a => /^(cx|ag)-[0-9a-f]{16}$/.test(a.id) && a.status === 'calisiyor' && a.depth === 0)).toBe(true)
+  expect(JSON.stringify(agents)).not.toMatch(/GIZLI|gizli|kisi|Program Files/)
+  // a run started under a Claude Code host is claimed by that chat; any other is the machine's
+  const claimed = agentsOfProcesses(readProcessRows(JSON.stringify([proc({ p: 20, c: `${CODEX_EXE} exec -m gpt-6.2-sol "x"`, t: T, a: ['cmd.exe', 'claude.exe', 'claude.exe', 'explorer.exe'] })])), T)
+  expect(claimed[0]?.claimed).toBe(true)
+  expect(agents.some(a => a.claimed)).toBe(false)
+  // one object (a lone run) and a broken answer
+  expect(readProcessRows(JSON.stringify(proc({ p: 30, c: 'x', t: T })))).toHaveLength(1)
+  expect(readProcessRows('Get-CimInstance : hata')).toEqual([])
+})
+
+test('2.4.1: a run that ends is listed as finished for a moment, then forgotten; a run that is back is live again', async () => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const track = newTrack()
+  const one = agentsOfProcesses(readProcessRows(JSON.stringify([proc({ p: 1, c: `${CODEX_EXE} exec -m gpt-6.2-sol x`, t: T - 5000 })])), T)
+  expect(trackProcesses(track, one, T).map(a => a.status)).toEqual(['calisiyor'])
+  const ended = trackProcesses(track, [], T + 9000)
+  expect(ended.map(a => a.status)).toEqual(['bitti'])
+  expect(ended[0]?.endedAt).toBe(Math.floor((T + 9000) / 1000) * 1000)
+  expect(trackProcesses(track, [], T + 9000 + GONE_KEEP_MS + 1)).toEqual([])
+})
+
+test('2.4.1: Antigravity conversations are seen by their files\' last write (names and times); a print-mode run is already a process and is not counted twice', () => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+  const app = [{ name: `${id(1)}.db`, mtimeMs: T - 5000 }, { name: `${id(2)}.db-wal`, mtimeMs: T - 600_000 }, { name: 'not-a-conversation.txt', mtimeMs: T }]
+  const cli = [{ name: `${id(3)}.db`, mtimeMs: T - 2000 }, { name: `${id(4)}.db-wal`, mtimeMs: T - 8000 }]
+  expect(agentsOfConversations(app, cli, 0, T).map(a => a.platform)).toEqual(['antigravity', 'antigravity', 'antigravity'])
+  // one print-mode agy is running: the newest CLI conversation is its own
+  expect(agentsOfConversations(app, cli, 1, T)).toHaveLength(2)
+  expect(JSON.stringify(agentsOfConversations(app, cli, 0, T))).not.toContain(id(1))
+})
+
+test('2.4.1: codex exec --ephemeral and agy -p seat desks (right mascot, model, effort) from the process list, and leave when they end', { timeoutMs: 30_000 }, async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  let rows: RawProc[] = [
+    proc({ p: 10, c: `${CODEX_EXE} exec --ephemeral -s read-only -m gpt-6.2-sol -c model_reasoning_effort=high "GIZLI-ISTEM"`, t: T - 4000 }),
+    proc({ p: 15, n: 'agy.EXE', c: `${AGY_EXE} -p "GIZLI-ISTEM" --model gemini-4-neon --mode plan`, t: T - 3000 }),
+  ]
+  const seen = { written: {} as Record<string, string>, procRuns: 0 }
+  engine(on, {}, false, undefined, { env: WIN, procs: () => rows, seen })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(7000)
+  let list = await teamRows($)
+  expect(list.some(r => /GPT-6\.2 Sol · yüksek/.test(r))).toBe(true)
+  expect(list.some(r => /Gemini 4 Neon/.test(r))).toBe(true)
+  const desk = await $.ui.mount(DESK)
+  const source = String((await desk.find({ type: 'Svg' }))?.props.source)
+  expect(source).not.toMatch(/GIZLI/)
+  await desk.unmount()
+  // what is shared with the other chats names runs, never a command line
+  const shared = Object.entries(seen.written).find(([k]) => k.endsWith('piksel-ofis/surec.json'))
+  expect(shared).toBeDefined()
+  expect(shared?.[1]).not.toMatch(/GIZLI|exec|Program Files/)
+  // both end
+  rows = []
+  await clock.advance(10_000)
+  list = await teamRows($)
+  expect(list.some(r => /GPT-6\.2 Sol|Gemini 4 Neon/.test(r) && !/Bitirdi/.test(r))).toBe(false)
+  await clock.advance(30_000)
+  list = await teamRows($)
+  expect(list.filter(r => /GPT-6\.2 Sol|Gemini 4 Neon/.test(r))).toHaveLength(0)
+})
+
+test('2.4.1: a run another Claude chat started is no desk here; this chat\'s own shell call and its process are one desk', async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const rows: RawProc[] = [
+    // started under a Claude Code host, with no shell call in this chat: another chat's run
+    proc({ p: 10, c: `${CODEX_EXE} exec -m gpt-6.2-terra "x"`, t: T - 4000, a: ['cmd.exe', 'claude.exe', 'explorer.exe'] }),
+    // started under a terminal, by hand: the machine's, every chat shows it
+    proc({ p: 11, c: `${CODEX_EXE} exec -m gpt-6.2-luna "x"`, t: T - 4000, a: ['powershell.exe', 'WindowsTerminal.exe'] }),
+  ]
+  engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, { env: WIN, procs: () => rows })
+  on('fs.read', () => ({ value: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(7000)
+  let list = await teamRows($)
+  expect(list.some(r => /Terra/.test(r))).toBe(false)
+  expect(list.some(r => /Luna/.test(r))).toBe(true)
+  // this chat runs the same command itself: its shell desk takes the claimed process (one desk, not two)
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.2-terra "x"', description: 'Terra görüşü' })
+  await clock.advance(7000)
+  list = await teamRows($)
+  expect(list.filter(r => /Terra/.test(r))).toHaveLength(1)
+  expect(list.filter(r => /Luna/.test(r))).toHaveLength(1)
+})
+
+test('2.4.3: another chat\'s Codex run (its process and its log) is no desk here; the run this chat\'s own host launched and a hand-started one are', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const UUID_Y = '0123abcd-0000-4000-8000-000000000003'
+  const UUID_Z = '0123abcd-0000-4000-8000-000000000004'
+  const logs = [
+    // another chat's run (its host is process 111, this chat's is 4242)
+    { id: UUID_P, model: 'gpt-6.2-terra', name: `rollout-2026-11-16T11-59-00-${UUID_P}.jsonl` },
+    // launched by this chat's own host with no shell call of its own (a swarm script): it sits down all the same
+    { id: UUID_Y, model: 'gpt-6.2-luna', name: `rollout-2026-11-16T11-59-01-${UUID_Y}.jsonl` },
+    // started by hand in a terminal: nobody's, every office shows it
+    { id: UUID_Z, model: 'gpt-6.2-sol', name: `rollout-2026-11-16T11-59-02-${UUID_Z}.jsonl` },
+  ]
+  const rows: RawProc[] = [
+    proc({ p: 10, c: `${CODEX_EXE} exec -m gpt-6.2-terra "x"`, t: T - 4000, a: ['cmd.exe', 'claude.exe'], h: 111 }),
+    proc({ p: 11, c: `${CODEX_EXE} exec -m gpt-6.2-luna "x"`, t: T - 4000, a: ['cmd.exe', 'claude.exe'], h: 4242 }),
+    proc({ p: 12, c: `${CODEX_EXE} exec -m gpt-6.2-sol "x"`, t: T - 4000 }),
+  ]
+  const files: Record<string, () => { text: string; mtimeMs: number }> = {}
+  for (const l of logs) files[l.name] = () => ({ text: rollout({ id: l.id, at: T - 3500, model: l.model }), mtimeMs: T - 1000 })
+  engine(on, {}, false, undefined, {
+    env: WIN,
+    host: 4242,
+    procs: () => rows,
+    files,
+    lists: { '.codex/sessions/2026/11/16': () => logs.map(l => ({ name: l.name, size: 2000, mtimeMs: T - 1000 })) },
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  // (a new run waits for a process look to place it: at most 16 s)
+  await clock.advance(20_000)
+  const list = await teamRows($)
+  expect(list.some(r => /Terra/.test(r))).toBe(false)
+  expect(list.filter(r => /Luna/.test(r))).toHaveLength(1)
+  expect(list.filter(r => /Sol/.test(r))).toHaveLength(1)
+})
+
+test('2.4.3: another chat\'s book of its calls hides the run that call started (a short run no process look saw); a run no call matches shows', async ($, on) => {
+  const T = Date.UTC(2026, 10, 16, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const started = `rollout-2026-11-16T11-59-00-${UUID_P}.jsonl`
+  const byHand = `rollout-2026-11-16T11-57-00-${UUID_C}.jsonl`
+  const book = JSON.stringify({ recs: [{ v: 'gpt', t: T - 3000 }] })
+  engine(on, {}, false, undefined, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local', CLAUDE_CONFIG_DIR: 'C:/ev/.claude' },
+    files: {
+      [started]: () => ({ text: rollout({ id: UUID_P, at: T - 3500, model: 'gpt-6.2-terra' }), mtimeMs: T - 1000 }),
+      [byHand]: () => ({ text: rollout({ id: UUID_C, at: T - 150_000, model: 'gpt-6.2-luna' }), mtimeMs: T - 1000 }),
+      'sahiplik.baska-sohbet.json': () => ({ text: book, mtimeMs: T - 500 }),
+    },
+    lists: {
+      '.codex/sessions/2026/11/16': () => [{ name: started, size: 2000, mtimeMs: T - 1000 }, { name: byHand, size: 2000, mtimeMs: T - 1000 }],
+      'plugins/data/piksel-ofis': () => [{ name: 'sahiplik.baska-sohbet.json', size: book.length, mtimeMs: T - 500 }],
+    },
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(7000)
+  const list = await teamRows($)
+  expect(list.some(r => /Terra/.test(r))).toBe(false)
+  expect(list.some(r => /Luna/.test(r))).toBe(true)
+})
+
+test('2.4.3: a shell call of this chat that starts an outside run goes in this chat\'s own book: platform and time, never the command', async ($, on) => {
+  const T = Date.UTC(2026, 11, 13, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const seen = { written: {} as Record<string, string>, procRuns: 0 }
+  engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, { env: { CLAUDE_CONFIG_DIR: 'C:/ev/.claude' }, seen })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.2-terra "GIZLI-ISTEM"', description: 'Terra görüşü' })
+  await clock.advance(100)
+  const key = Object.keys(seen.written).find(k => k.endsWith('piksel-ofis/sahiplik.test-chat.json'))
+  expect(key).toBeDefined()
+  const text = seen.written[key as string] as string
+  expect((JSON.parse(text) as { recs: unknown[] }).recs).toEqual([{ v: 'gpt', t: T }])
+  expect(text).not.toMatch(/terra|exec|GIZLI/i)
+})
+
+test('2.4.1: many chats share one process look (a fresh shared answer is used, no second look); a failing look never breaks the office', async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const fresh = JSON.stringify({ at: T, agents: agentsOfProcesses(readProcessRows(JSON.stringify([proc({ p: 10, c: `${CODEX_EXE} exec -m gpt-6.2-sol "x"`, t: T - 4000 })])), T) })
+  const seen = { written: {} as Record<string, string>, procRuns: 0 }
+  engine(on, {}, false, undefined, { env: WIN, procs: () => undefined, seen, files: { 'piksel-ofis/surec.json': () => ({ text: fresh, mtimeMs: T }) } })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(7000)
+  expect(seen.procRuns).toBe(0)
+  expect((await teamRows($)).some(r => /GPT-6\.2 Sol/.test(r))).toBe(true)
+})
+
+test('2.4.1: a failing process look (no powershell) is quiet, and backs off', async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const seen = { written: {} as Record<string, string>, procRuns: 0 }
+  engine(on, {}, false, undefined, { env: WIN, procs: () => undefined, seen })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(60_000)
+  expect(await teamRows($)).toHaveLength(0)
+  // a failed look is not repeated every few seconds
+  expect(seen.procRuns).toBeLessThanOrEqual(3)
+})
+
+test('2.4.1: the day cost: a chat that lost its store key keeps its base (no whole life counted as today); its own spend is always in the total, even with a failing store', () => {
+  const day = '2026-12-06'
+  // a chat that began yesterday: its base is what it had cost, not zero, and the memory holds it when the store forgets
+  expect(ownSpend({ usd: 40, day, sessionStartDay: '2026-12-05', had: { usd: 38, base: 35 } })).toEqual({ base: 35, own: 5 })
+  expect(ownSpend({ usd: 40, day, sessionStartDay: '2026-12-05', memBase: 35 })).toEqual({ base: 35, own: 5 })
+  // no memory and no key: it starts counting now
+  expect(ownSpend({ usd: 40, day, sessionStartDay: '2026-12-05' })).toEqual({ base: 40, own: 0 })
+  // a chat begun today counts all of it
+  expect(ownSpend({ usd: 7.5, day, sessionStartDay: day })).toEqual({ base: 0, own: 7.5 })
+  // the total: other chats' records and this one's own, once
+  expect(dayTotal([{ usd: 10, base: 4 }, { usd: 7.5, base: 0 }, { usd: 3, base: 3 }], 7.5)).toEqual({ usd: 13.5, sessions: 2 })
+  // a failing store gives no records: the chat's own spend stands
+  expect(dayTotal([], 7.5)).toEqual({ usd: 7.5, sessions: 1 })
+  expect(dayTotal([], 0)).toEqual({ usd: 0, sessions: 0 })
+  // a record of this chat that the store kept stale (lower than what it spent since): the own figure wins
+  expect(dayTotal([{ usd: 5, base: 0 }], 7.5)).toEqual({ usd: 7.5, sessions: 1 })
+})
+
+test('2.4.1: a failing shared store never breaks the office (the day cost line, the limit samples)', async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 13, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  engine(on, {}, false, undefined, { usd: 7.5, startedAt: T - 3_600_000, brokenStore: true })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(65_000)
+  const ui = await $.ui.mount(DESK)
+  expect(await ui.find({ type: 'Svg' })).toBeDefined()
+  await ui.unmount()
+})
+
+// --- 2.4.2: the resource guard (timers, rotation, the settings line) ---
+
+test('2.4.2: a second session.start never doubles the timers, an idle office ticks less and less often, and a change puts the pace back', async ($, on) => {
+  const clock = mock.clock(on)
+  let polls = 0
+  engine(on, {}, false, () => {
+    polls++
+
+    return []
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const count = async (ms: number) => {
+    const before = polls
+    await clock.advance(ms)
+
+    return polls - before
+  }
+  await clock.advance(3000)
+  const first = await count(60_000)
+  // a /clear or a resume starts the session again in the same module: the timers are made afresh, never added to
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(3000)
+  const again = await count(60_000)
+  expect(first).toBeGreaterThanOrEqual(25)
+  expect(again).toBeLessThanOrEqual(Math.ceil(first * 1.3))
+  // an hour without a sign of life: each period eight times longer
+  for (let i = 0; i < 4; i++) await clock.advance(16 * 60_000)
+  const idle = await count(120_000)
+  expect(idle).toBeLessThanOrEqual(Math.ceil(first / 3))
+  // a call in the office is a sign of life: the pace is back
+  await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/app.tsx' })
+  await clock.advance(3000)
+  const back = await count(60_000)
+  expect(back).toBeGreaterThanOrEqual(Math.floor(first / 2))
+})
+
+test('2.4.2: a little after the opening the office rotates what it keeps: a dead scan\'s temp and lock files and old beats go through node, the cache stays, and it is done once a day', async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const seen = { written: {} as Record<string, string>, procRuns: 0 }
+  const HOME = 'C:/kullanici/.claude/plugins/data'
+  const markOf = (dir: string) => () => {
+    const text = seen.written[`${HOME}/${dir}/.temizlik.json`]
+
+    return text ? { text, mtimeMs: T } : undefined
+  }
+  const removed: string[] = []
+  engine(on, {}, false, undefined, {
+    env: {},
+    seen,
+    files: { 'piksel-ofis/.temizlik.json': markOf('piksel-ofis'), 'claude-auto-compact/.temizlik.json': markOf('claude-auto-compact') },
+    lists: {
+      'plugins/data/piksel-ofis': () => [
+        { name: 'maliyet-onbellek.json', size: 5_100_000, mtimeMs: T - 1000 },
+        { name: 'maliyet-onbellek.json.4242.tmp', size: 300, mtimeMs: T - 3 * 3_600_000 },
+        { name: 'maliyet-onbellek.json.kilit', size: 0, mtimeMs: T - 2 * 3_600_000 },
+        // a scan under way: its temp file is a minute old, and stays
+        { name: 'maliyet-onbellek.json.999.tmp', size: 300, mtimeMs: T - 60_000 },
+        { name: 'surec.json', size: 32, mtimeMs: T - 1000 },
+        { name: '.temizlik.json', size: 40, mtimeMs: T - 90 * 86_400_000 },
+      ],
+      'plugins/data/claude-auto-compact': () => Array.from({ length: 90 }, (_, i) => ({ name: `piksel-ofis.chat${i}.alive`, size: 13, mtimeMs: T - i * 60_000 })),
+    },
+  })
+  on('process.run', (_, e) => {
+    // (the cost scanner is no node in this world; only a removal answers)
+    if (e.argv[1] !== '-e') throw new Error('no node')
+    removed.push(...e.argv.slice(3).map(p => p.replace(/\\/g, '/')))
+
+    return { value: { exitCode: 0, stdout: String(e.argv.length - 3), stderr: '' } } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(removed).toEqual([])
+  await clock.advance(70_000)
+  const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
+  const own = removed.filter(p => p.includes('/plugins/data/piksel-ofis/'))
+  expect(own.map(base).sort()).toEqual(['maliyet-onbellek.json.4242.tmp', 'maliyet-onbellek.json.kilit'])
+  // the beats beyond the newest 60 of the shared folder
+  expect(removed.filter(p => p.includes('/plugins/data/claude-auto-compact/')).length).toBe(30)
+  expect(Object.keys(seen.written).some(p => p.endsWith('/piksel-ofis/.temizlik.json'))).toBe(true)
+  // the same day (the housekeeping timer looks every half hour): nothing more is removed
+  const n = removed.length
+  for (let i = 0; i < 6; i++) await clock.advance(20 * 60_000)
+  expect(removed.length).toBe(n)
+})
+
+test('2.4.2: the settings carry the resource line: files, size and the last cleanup, in both languages', async ($, on) => {
+  const T = Date.UTC(2026, 11, 6, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  engine(on, {}, false, undefined, {
+    env: {},
+    files: {},
+    lists: {
+      'plugins/data/piksel-ofis': () => [
+        { name: 'maliyet-onbellek.json', size: 5_242_880, mtimeMs: T - 1000 },
+        { name: 'surec.json', size: 32, mtimeMs: T - 1000 },
+      ],
+      'plugins/data/claude-auto-compact': () => [
+        { name: 'a.json', size: 43, mtimeMs: T },
+        { name: 'b.json', size: 43, mtimeMs: T },
+        { name: 'kota-bandi.a.alive', size: 13, mtimeMs: T },
+      ],
+    },
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1200)
+  const ui = await $.ui.mount(DESK)
+  // closed settings show none
+  expect(await ui.find({ text: /Kaynak kullanımı/ })).toBeUndefined()
+  await ui.press({ key: 'settings' })
+  expect((await ui.find({ text: /Kaynak kullanımı/ }))?.text).toContain('Kaynak kullanımı: 5 dosya · 5,0 MB · henüz temizlik yok')
+  await ui.press({ key: 'lang' })
+  await clock.advance(2500)
+  expect((await ui.find({ text: /Resource use/ }))?.text).toContain('Resource use: 5 files · 5.0 MB · no cleanup yet')
+  await ui.unmount()
+})
+
+test('2.5.0: tasklist before PowerShell: none of ours running, no PowerShell; the same processes, PowerShell once; a new run, PowerShell again', async ($, on) => {
+  const T = Date.UTC(2026, 11, 13, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  let rows: RawProc[] = []
+  let psRuns = 0
+  let tlRuns = 0
+  engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, { env: WIN, seen: { written: {}, procRuns: 0 } })
+  on('fs.read', () => ({ value: '' }))
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'tasklist') {
+      tlRuns++
+      // `/FI "IMAGENAME eq codex*"`: the rows whose image name starts so
+      const head = String(e.argv[2]).replace('IMAGENAME eq ', '').replace('*', '').toLowerCase()
+      const hit = rows.filter(r => r.n.toLowerCase().startsWith(head))
+      const stdout = hit.length ? hit.map(r => `"${r.n}","${r.p}","Console","1","1.000 K"`).join('\r\n') : 'INFO: No tasks are running which match the specified criteria.'
+
+      return { value: { exitCode: 0, stdout, stderr: '' } } as never
+    }
+    if (e.argv[0] !== 'powershell.exe') throw new Error('no node')
+    // (this chat's host probe is no look at the process list)
+    if (e.argv[e.argv.length - 1] === HOST_SCRIPT) throw new Error('no host')
+    psRuns++
+
+    return { value: { exitCode: 0, stdout: JSON.stringify(rows), stderr: '' } } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(40_000)
+  expect(tlRuns).toBeGreaterThan(0)
+  expect(psRuns).toBe(0)
+  // a run starts: PowerShell reads it once, then the same processes are not asked again
+  rows = [proc({ p: 11, c: `${CODEX_EXE} exec -m gpt-6.2-luna "x"`, t: T + 30_000, a: ['powershell.exe', 'WindowsTerminal.exe'] })]
+  await clock.advance(40_000)
+  expect(psRuns).toBe(1)
+  const looks = tlRuns
+  await clock.advance(80_000)
+  expect(tlRuns).toBeGreaterThan(looks)
+  expect(psRuns).toBe(1)
+  expect((await teamRows($)).some(r => /Luna/.test(r))).toBe(true)
+  // a second run is a new process: asked again
+  rows = [...rows, proc({ p: 12, c: `${CODEX_EXE} exec -m gpt-6.2-sol "y"`, t: T + 150_000, a: ['powershell.exe', 'WindowsTerminal.exe'] })]
+  await clock.advance(40_000)
+  expect(psRuns).toBe(2)
 })

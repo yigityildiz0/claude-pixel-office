@@ -1,8 +1,11 @@
 // Cetvel köprüsü: Cetvel'in dış ajan anlığı (%LOCALAPPDATA%\Cetvel\ajanlar.json, biçim sürümü 1).
-// Codex ve Antigravity ajanları ve alt ajanları (ebeveyn karmasıyla) bu dosyadan masaya oturur.
+// Codex ve Antigravity ajanları ve alt ajanları (ebeveyn karmasıyla) bu dosyadan masaya oturur. Kadran başka
+// Claude Code sohbetlerinin döngülerini de listeler, ofis onları oturtmaz. Salt okunur: ofis Kadran'a hiçbir şey yazmaz.
 // Cetvel istem, komut ya da yol yazmaz; burada yine de her alan doğrulanır ve yalnız kimlik karması,
-// kısa ad, model/efor kimliği, durum, etkinlik türü, hata türü, zamanlar ve sayaçlar okunur. Dosya yoksa,
-// bozuksa ya da eskiyse hiçbir şey yapılmaz: Bash/PowerShell kancasından gelen dış işçi algısı aynen sürer.
+// kısa ad, model/efor kimliği, durum, etkinlik türü, hata türü, zamanlar ve sayaçlar okunur. Bugünkü
+// Cetvel'in yazdığı alanlar yeter; `model_bilgi`, `rol`, `alt_ajan`, `oturum` gelirse ayrıca okunur ama
+// hiçbir özellik onlara bağlı değildir. Dosya yoksa, bozuksa ya da eskiyse hiçbir şey yapılmaz:
+// Bash/PowerShell kancasından gelen dış işçi algısı aynen sürer.
 import type { Activity, FaultCode, Screen, Worker } from '../types'
 import type { ToolFacts } from './activities'
 
@@ -47,6 +50,12 @@ export type CvAgent = {
   endedAt?: number
   tools: number
   toolErrors: number
+  /** Kadran's session key ('s-' and 8 hex digits): the same chat's loops share it; never a raw id */
+  session?: string
+  /** a run found as a process that a Claude Code chat started: it sits down only through that chat's own shell call */
+  claimed?: boolean
+  /** the process id of the Claude Code host that launched the run (the nearest `claude` ancestor): which chat's it is */
+  host?: number
 }
 
 export type CvSnapshot = { at: number; seq: number; agents: CvAgent[] }
@@ -60,6 +69,13 @@ const NAME = /^[\p{L}\p{N} ._-]{1,32}$/u
 const MODEL = /^[A-Za-z0-9._:@/-]{1,64}$/
 /** at most this many agents are read from one snapshot */
 const MAX_AGENTS = 200
+
+/**
+ * Whether the office seats this agent. Kadran also lists the Claude Code loops of OTHER chats ('claude_dis': their
+ * top loops, their subagents, their workflow agents): those are not this chat's team (this chat's own Claude
+ * agents come from the engine's list), and seating them showed dozens of desks for one or two real helpers.
+ */
+export const isSeatable = (a: Pick<CvAgent, 'platform'>): boolean => a.platform !== 'claude_dis'
 
 /** Finished: shown a moment, then the desk is cleared. */
 export const isFinished = (s: CvStatus): boolean => s === 'bitti' || s === 'hata' || s === 'iptal'
@@ -127,6 +143,8 @@ export function readSnapshot(text: string): CvSnapshot | undefined {
     if (act) one.activity = (ACTIVITIES.has(act) ? act : 'bilinmiyor') as CvActivity
     const fault = str(a.hata_turu)
     if (fault) one.fault = (FAULTS.has(fault) ? fault : 'bilinmiyor') as CvFault
+    const session = str(a.oturum)
+    if (session && /^s-[0-9a-f]{8}$/.test(session)) one.session = session
     const startedAt = time(a.baslama)
     if (startedAt !== undefined) one.startedAt = startedAt
     const endedAt = time(a.bitis)

@@ -302,7 +302,8 @@ export function evDuration(id: string): number {
     case 'zaman-asimi':
       return 20_000
     case 'sikistirma':
-      return 30_000
+      // a real compaction runs 30-140 s; the hook's own end clears it sooner
+      return 150_000
     case 'ag-kopuk':
     case 'sonsuz-dongu':
       return 180_000

@@ -115,7 +115,7 @@ function gaugesOf(d: GaugeInput, c: DrawCtx): Gauge[] {
     labels: forms(t('BAĞLAM DOLULUĞU'), t('BAĞLAM')),
     aspect: 0.56,
     art: (b, cc) => coolerArt(b, d.ctx, used, cc),
-    tip: t('Bağlam: penceresinin {p} dolu{x}', { p: pct(used), x: d.ctx.tokens !== undefined ? ` (${tok(d.ctx.tokens)}${d.ctx.window ? ` / ${tok(d.ctx.window)}` : ''})` : '' }) + (d.ctx.autoAt ? t(d.ctx.autoMotor ? ' · kesikli çizgi: motor sıkıştırır {p}' : ' · kesikli çizgi: oto-sıkıştırma {p}', { p: pct(d.ctx.autoAt) }) : ''),
+    tip: t('Bağlam: penceresinin {p} dolu{x}', { p: pct(used), x: d.ctx.tokens !== undefined ? ` (${tok(d.ctx.tokens)}${d.ctx.window ? ` / ${tok(d.ctx.window)}` : ''})` : '' }) + (d.ctx.autoAt ? t(d.ctx.autoMotor ? ' · kesikli çizgi: Claude sıkıştırır {p}' : ' · kesikli çizgi: oto-sıkıştırma {p}', { p: pct(d.ctx.autoAt) }) : ''),
   })
   for (const l of d.cells.slice(0, 2)) {
     const left = remOf(l)

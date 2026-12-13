@@ -2,6 +2,17 @@
 
 All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
 
+## 2.5.2 (2026-12-13)
+
+### Fixed
+- **Other chats' agents.** A Codex or agy subagent started by another chat no longer sits down at an orphan desk in this office.
+- **Takeover.** If the context passes the engine's threshold by 10 points and the engine still has not compacted, the office compacts between turns and says so in a toast.
+- **Real engine threshold.** `CLAUDE_AUTOCOMPACT_PCT_OVERRIDE` is taken into account and the threshold is ignored when auto-compact is off.
+- **Compaction state.** A precompute is no longer taken for a real compaction; the boss can no longer be stuck in "compacting" after a failed one; the compaction loop runs long enough for real compactions (up to 150 s).
+- **Context gauge.** The percentage updates during a turn and is cleared after a compaction; the Context tab no longer stays on "calculating"; `/clear` resets it.
+- **Label.** The dashed line and the toolbar read *Claude* instead of *motor*.
+- 211 tests pass; not yet tried live in the desktop app.
+
 ## 2.5.1 (2026-12-13)
 
 ### Fixed

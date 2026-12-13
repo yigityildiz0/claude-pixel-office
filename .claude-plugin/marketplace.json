@@ -10,7 +10,7 @@
       "name": "piksel-ofis",
       "source": "./",
       "description": "A live pixel-art office for Claude Code: the main model, its subagents and outside Codex/Antigravity agents work at their desks, with activity and error animations, labelled usage gauges, a cost panel and auto-compaction.",
-      "version": "2.5.1"
+      "version": "2.5.2"
     }
   ]
 }

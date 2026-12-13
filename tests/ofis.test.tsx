@@ -4704,3 +4704,65 @@ test('2.5.0: tasklist before PowerShell: none of ours running, no PowerShell; th
   await clock.advance(40_000)
   expect(psRuns).toBe(2)
 })
+
+test('2.5.2: another chat\'s Codex run takes its subagents with it: none sits here as an orphan; a hand-started run keeps its own subagent', async ($, on) => {
+  const T = Date.UTC(2026, 11, 13, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  const book = JSON.stringify({ recs: [{ v: 'gpt', t: T - 3000 }] })
+  const agents = [
+    // another chat started this one (its book holds the call) and its subagent
+    { kimlik: 'cx-00000000000000a1', platform: 'codex', ad: 'Codex', model: 'gpt-6.2-terra', durum: 'calisiyor', etkinlik: 'komut', baslama: iso23(T - 3000) },
+    { kimlik: 'cx-00000000000000a2', platform: 'codex', ebeveyn: 'cx-00000000000000a1', derinlik: 1, ad: 'alt', model: 'gpt-6.2-luna', durum: 'calisiyor', etkinlik: 'okuma', baslama: iso23(T - 2000) },
+    // started by hand long before: nobody's, it and its subagent show in every office
+    { kimlik: 'cx-00000000000000b1', platform: 'codex', ad: 'Elle', model: 'gpt-6.2-sol', durum: 'calisiyor', etkinlik: 'yazma', baslama: iso23(T - 600_000) },
+    { kimlik: 'cx-00000000000000b2', platform: 'codex', ebeveyn: 'cx-00000000000000b1', derinlik: 1, ad: 'arastir', model: 'gpt-6.1-luna', durum: 'calisiyor', etkinlik: 'okuma', baslama: iso23(T - 500_000) },
+  ]
+  engine(on, {}, false, undefined, {
+    env: { LOCALAPPDATA: 'C:/Users/kisi/AppData/Local', CLAUDE_CONFIG_DIR: 'C:/ev/.claude' },
+    files: {
+      'Kadran/ajanlar.json': () => ({ text: cetvelFile(T, 1, agents), mtimeMs: T }),
+      'sahiplik.baska-sohbet.json': () => ({ text: book, mtimeMs: T - 500 }),
+    },
+    lists: { 'plugins/data/piksel-ofis': () => [{ name: 'sahiplik.baska-sohbet.json', size: book.length, mtimeMs: T - 500 }] },
+  })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await clock.advance(7000)
+  const list = await teamRows($)
+  expect(list.some(r => /Terra/.test(r))).toBe(false)
+  expect(list.some(r => /6\.2 Luna/.test(r))).toBe(false)
+  expect(list.filter(r => /Sol/.test(r))).toHaveLength(1)
+  expect(list.filter(r => /6\.1 Luna/.test(r))).toHaveLength(1)
+})
+
+test('2.5.2: a host probe that fails is asked again a minute on (at most five times); an answer settles it', async ($, on) => {
+  const T = Date.UTC(2026, 11, 13, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  let probes = 0
+  let answers = false
+  engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, { env: WIN, seen: { written: {}, procRuns: 0 } })
+  on('fs.read', () => ({ value: '' }))
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'tasklist') return { value: { exitCode: 0, stdout: 'INFO: No tasks are running which match the specified criteria.', stderr: '' } } as never
+    if (e.argv[e.argv.length - 1] === HOST_SCRIPT) {
+      probes++
+      if (!answers) throw new Error('WMI zaman aşımı')
+
+      return { value: { exitCode: 0, stdout: '4242\r\n', stderr: '' } } as never
+    }
+    throw new Error('no node')
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(20_000)
+  expect(probes).toBe(1)
+  // within the minute: not again
+  await clock.advance(30_000)
+  expect(probes).toBe(1)
+  await clock.advance(40_000)
+  expect(probes).toBe(2)
+  // it answers: settled, never asked again
+  answers = true
+  await clock.advance(65_000)
+  expect(probes).toBe(3)
+  await clock.advance(300_000)
+  expect(probes).toBe(3)
+})

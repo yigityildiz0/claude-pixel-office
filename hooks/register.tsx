@@ -26,7 +26,7 @@ import { CV_FAULT, CV_LOOK, CV_VIA, cvKey, isFinished, isSeatable, readSnapshot,
 import { CX_LIST_MS, CX_WORK_MS, codexAgent, dayFolders, mergeAgents, readRollout, rolloutId, type CodexSession } from './codex'
 import { dayTotal, ownSpend, type DayRecord } from './gunluk'
 import { agentsOfConversations, agentsOfProcesses, claimOf, dropDuplicated, newTrack, PROCESS_ARGV, readProcessRows, readSharedProcs, TASKLIST_LOOKS, trackProcesses, watchedSig, withClaim, type ProcRow } from './surec'
-import { HOST_ARGV, OWN_READ_MS, carryClaim, isForeign, isMine, loadOthers, ownFileName, parseOwn, pruneOwn, readHostPid, saveOwn, viaOfCall, type ClaimMemo, type Own, type OwnCache } from './sahiplik'
+import { HOST_ARGV, OWN_READ_MS, carryClaim, isForeign, isForeignBranch, isMine, loadOthers, ownFileName, parseOwn, pruneOwn, readHostPid, saveOwn, viaOfCall, type ClaimMemo, type Own, type OwnCache } from './sahiplik'
 import { breakdownHud, hudSvg, isBusy, useHudTheme } from './hud'
 import { ARRIVAL_WINDOW_MS, ARRIVE_MS, LEAVE_MS, layoutOffice, movesOu, nextHint, trackMoves } from './layout'
 import type { Box, LayoutHint, Move, MoveState, OfficeLayout } from './layout'
@@ -76,7 +76,7 @@ import {
 } from './logic'
 import type { Sample } from './logic'
 import { HOUR, MIN, capMap, capSet, healthLine, healthOf, makeGate, stretch, sweepIfDue, type Health, type SweepRule } from './kaynak'
-import { FORECAST_FILE, isAlive, readShared, readSharedFile, sharedHealth, sweepShared, writeShared } from './shared'
+import { ENGINE_GRACE, FORECAST_FILE, engineAtOf, engineHolds, isAlive, pctOverrideOf, readShared, readSharedFile, sharedHealth, sweepShared, writeShared } from './shared'
 import { L, getLang, setLang, t, tx } from './dil'
 import { PRICE_DATE } from './fiyat'
 import { boundsOf, combine, parseKadranCost, parseScan, usdText, type KadranCost } from './maliyet'
@@ -707,13 +707,8 @@ async function chatOf($: $): Promise<string> {
   return chat
 }
 
-/** The engine's threshold over the model's window, as a %; undefined when auto compact is off or unknown. */
-function engineAtOf(b: { autoCompactThreshold?: number } | undefined, window: number): number | undefined {
-  const threshold = b?.autoCompactThreshold
-  if (threshold === undefined || !(window > 0)) return undefined
-
-  return threshold > 100 ? (100 * threshold) / window : threshold
-}
+/** The engine's own override of its threshold, if set in this process's environment. */
+const readPctOverride = async ($: $): Promise<number | undefined> => pctOverrideOf(await $.env.get('CLAUDE_AUTOCOMPACT_PCT_OVERRIDE').catch(() => undefined))
 
 /** The % at which the engine compacts by itself (mid-turn too), read at most once a minute: a local estimate, no tokens. */
 async function readEngineAt($: $): Promise<number | undefined> {
@@ -722,7 +717,7 @@ async function readEngineAt($: $): Promise<number | undefined> {
   engineAtT = now
   try {
     const usage = await $.session.usage({ breakdown: 'summary' })
-    engineAt = engineAtOf(usage.context.breakdown, usage.context.window)
+    engineAt = engineAtOf(usage.context.breakdown, usage.context.window, await readPctOverride($))
   } catch {
     engineAt = undefined
   }
@@ -788,17 +783,35 @@ async function watchAuto($: $, pct: number | undefined): Promise<void> {
     return
   }
   if (isStuck || isTurning || isCompacting) return
-  const now = await $.clock.now()
-  // just compacted: its % is stale until measured again, and a second one would only summarise the summary
-  if (awaitsMeasure || (compactedAt > 0 && now - compactedAt < COOLDOWN_MS)) return
-  // (the chat's id as it is now: a /clear goes on under a new one, the band's beat follows it)
-  const here = await chatOf($)
-  if ((await Promise.all(PARTNERS.map(mod => isAlive($, mod, now, here)))).some(Boolean)) return
-  // the engine compacts at or below this % itself, mid-turn too: the office never races it
-  const motorAt = await readEngineAt($)
-  if (motorAt !== undefined && motorAt <= auto.at) return
+  // taken before the first await: a turn's end and a measurement arriving together never both go on
   isCompacting = true
-  $.ui.toast(`Bağlam %${Math.round(pct)}: oto-sıkıştırılıyor (eşik %${auto.at})`)
+  let started = false
+  try {
+    const now = await $.clock.now()
+    // just compacted: its % is stale until measured again, and a second one would only summarise the summary
+    if (awaitsMeasure || (compactedAt > 0 && now - compactedAt < COOLDOWN_MS)) return
+    // (the chat's id as it is now: a /clear goes on under a new one, the band's beat follows it)
+    const here = await chatOf($)
+    if ((await Promise.all(PARTNERS.map(mod => isAlive($, mod, now, here)))).some(Boolean)) return
+    // the engine compacts at or below this % itself, mid-turn too: the office waits for it, but only ENGINE_GRACE
+    // points past its threshold (an engine that started before a settings change, or tripped its own breaker, never does)
+    const motorAt = await readEngineAt($)
+    if (engineHolds(motorAt, auto.at, pct)) return
+    const late = motorAt !== undefined && motorAt <= auto.at
+    $.ui.toast(
+      late
+        ? tx(`Claude %${Math.round(motorAt)} eşiğinde sıkıştırmadı, ofis sıkıştırıyor (bağlam %${Math.round(pct)})`, `Claude did not compact at ${Math.round(motorAt)}%: the office compacts (context ${Math.round(pct)}%)`)
+        : `Bağlam %${Math.round(pct)}: oto-sıkıştırılıyor (eşik %${auto.at})`,
+    )
+    runCompact($)
+    started = true
+  } finally {
+    if (!started) isCompacting = false
+  }
+}
+
+/** The office's own compaction, a second on (isCompacting is held, and let go when it is over). */
+function runCompact($: $): void {
   $.clock.after(1000, async () => {
     try {
       // a turn started meanwhile: never mid-reply; its end tries again
@@ -807,6 +820,8 @@ async function watchAuto($: $, pct: number | undefined): Promise<void> {
       try {
         result = await $.session.compact()
       } catch {
+        // a turn began while it was asked: typed, it would only queue a second compaction behind that turn
+        if (isTurning) return
         // the desktop app compacts as a turn of its own: typed, as the button does
         await $.command.run({ command: 'compact' })
       }
@@ -1782,7 +1797,7 @@ async function refreshBreakdown($: $): Promise<void> {
   // over the model's window, as the top bar and the office's % read it (the breakdown's own is a smaller compaction
   // window when one is set: two scales side by side)
   const win = usage.context.window > 0 ? usage.context.window : b.maxTokens
-  engineAt = engineAtOf(b, win)
+  engineAt = engineAtOf(b, win, await readPctOverride($))
   engineAtT = now
   const value: Breakdown = {
     at: now,
@@ -1801,6 +1816,17 @@ async function refreshBreakdown($: $): Promise<void> {
     })),
   }
   await update($, breakdownA, () => value)
+}
+
+// the context tab's breakdown is worked out again by itself at most this often while that tab is open
+const BREAKDOWN_FRESH_MS = 60_000
+
+/** While the context tab is open: a missing breakdown (just compacted) or one older than `maxAgeMs` is worked out again. */
+async function refreshShownBreakdown($: $, maxAgeMs = BREAKDOWN_FRESH_MS): Promise<void> {
+  if ((await read($, prefsA)).tab !== 'baglam') return
+  const held = await read($, breakdownA)
+  if (held && (await $.clock.now()) - held.at < maxAgeMs) return
+  await refreshBreakdown($)
 }
 
 /** Keeps the team in step with the engine's own agent list, and walks finished workers out. */
@@ -2012,10 +2038,16 @@ function observeChunk($: $, id: string, chunk: { kind: string; text?: string; na
   thinking.set(id, buf)
 }
 
-function stepEnded($: $, id: string, result: { stopReason?: string | null; usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number } | null }): void {
+function stepEnded($: $, id: string, result: { stopReason?: string | null; usage: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | null }): void {
   const buf = thinking.get(id)
   thinking.delete(id)
   const usage = result.usage
+  // the boss's request was answered over this much context (uncached, cache-read and cache-written together, as the
+  // status line counts it): the water cooler follows it mid-turn, not only when the turn ends
+  const ctxTokens = id === 'boss' && usage ? (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) : 0
+  if (ctxTokens > 0) {
+    void update($, usageA, u => (u.ctxWindow > 0 ? { ...u, ctxTokens, ctxPct: Math.min(100, (100 * ctxTokens) / u.ctxWindow) } : u)).catch(() => undefined)
+  }
   if (usage) {
     const out = usage.output_tokens ?? 0
     patch($, id, w => ({ tokensOut: w.tokensOut + out }))
@@ -2062,8 +2094,6 @@ let cvFile: string | null | undefined
 let cvMtime = 0
 let cvSeq = -1
 let cvFresh = 0
-// the session id changed (/clear, resume): the next snapshot is applied even with the same sequence number
-let cvReapply = false
 // What was last applied for each Cetvel agent (unchanged agents are left alone), its tool errors, and the
 // last event its desk saw. They are written once the change is stored (update may run a change again).
 const cvSeen = new Map<string, string>()
@@ -2252,6 +2282,7 @@ function cetvelChange(snap: CvSnapshot): { change: WorkerChange; written: () => 
   let errs = new Map<string, number>()
   let last = new Map<string, number>()
   const listed = new Set(snap.agents.map(a => a.id))
+  const byId = new Map(snap.agents.map(a => [a.id, a] as const))
   const change: WorkerChange = (list, now, emit, say) => {
     // (a write that missed runs this again from the start)
     seen = new Map()
@@ -2291,6 +2322,9 @@ function cetvelChange(snap: CvSnapshot): { change: WorkerChange; written: () => 
         if (!mayHire(a)) continue
         // another chat's run (its host is another process, or its call matches that chat's better) is no desk here, not even a twin
         if (foreignRun(a)) continue
+        // a subagent is its top run's: one whose root sits in no desk here and is another chat's (or still waits to be
+        // placed) is no desk either, not an orphan under the boss
+        if (a.depth > 0 && isForeignBranch(a, byId, r => !all.some(w => w.cv === r.id) && (foreignRun(r) || (r.claimed === true && !isMine(r, ownHost)) || unplaced(r, now)))) continue
         const twin = shellTwin(all, a, rivals)
         if (twin >= 0) {
           all[twin] = { ...(all[twin] as Worker), cv: a.id }
@@ -2345,6 +2379,20 @@ function cetvelChange(snap: CvSnapshot): { change: WorkerChange; written: () => 
   return { change, written }
 }
 
+/**
+ * The session id changed in this process (/clear, resume): what was applied and seen of each outside agent goes, so
+ * the next look applies the snapshot afresh and a run still at work sits down again without waiting for a new event.
+ * The desks let go from the chat (cvHold) stay let go.
+ */
+function forgetCvApplied(): void {
+  cvSeen.clear()
+  cvErrors.clear()
+  cvLast.clear()
+  cvSig = ''
+  cvMtime = 0
+  cvSeq = -1
+}
+
 /** Cetvel stopped writing (or its file is gone): its own desks leave; the shell-call desks are the shell's. */
 function cetvelGone($: $): void {
   cvSeen.clear()
@@ -2367,7 +2415,13 @@ let cvKadranFresh = false
 // whose runs these are (sahiplik.ts): the process id of this chat's Claude host, this chat's own shell calls that
 // start outside runs, the other chats' records of theirs, and what is remembered of the runs a Claude host launched
 let ownHost: number | undefined
+// the probe is settled (an answer, or HOST_TRIES failures); a failed one is asked again HOST_RETRY_MS on
 let ownHostAsked = false
+let ownHostBusy = false
+let ownHostTries = 0
+let ownHostRetryAt = 0
+const HOST_TRIES = 5
+const HOST_RETRY_MS = 60_000
 let ownMine: Own[] = []
 let ownMineLoaded = false
 let ownOthers: Own[] = []
@@ -2584,17 +2638,28 @@ function withCodexConfig(list: readonly CvAgent[]): CvAgent[] {
  * small files, read at most every couple of seconds).
  */
 async function refreshOwn($: $, now: number): Promise<void> {
-  if (!ownHostAsked) {
-    ownHostAsked = true
+  if (!ownHostAsked && !ownHostBusy && now >= ownHostRetryAt) {
+    // asked again on a failure (a slow WMI, a timeout): one failed probe never leaves the office's lifetime to the book alone
+    ownHostBusy = true
+    ownHostTries++
+    let sure = false
     try {
       if (procIsWin === undefined) procIsWin = /windows/i.test((await $.env.get('OS').catch(() => undefined)) ?? '')
       if (procIsWin) {
         const r = await $.process.run(HOST_ARGV, { timeoutMs: PROC_TIMEOUT_MS })
-        if (r.exitCode === 0) ownHost = readHostPid(r.stdout)
-      }
+        // an answer, a process id or none (no claude above): settled
+        if (r.exitCode === 0) {
+          ownHost = readHostPid(r.stdout)
+          sure = true
+        }
+      } else sure = true
     } catch {
       ownHost = undefined
+    } finally {
+      ownHostBusy = false
     }
+    if (sure || ownHostTries >= HOST_TRIES) ownHostAsked = true
+    else ownHostRetryAt = now + HOST_RETRY_MS
   }
   const dir = await ownDir($)
   if (!dir) return
@@ -2870,6 +2935,9 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     const result = await next(e)
+    // the same process under a new id (/clear, resume): the outside desks are weighed afresh for it
+    const was = chat
+    if (was !== undefined && (await chatOf($)) !== was) forgetCvApplied()
     const now = await $.clock.now()
     bossAsked = false
     await update($, workersA, list => (list.some(w => w.id === 'boss') ? list.map(w => (w.id === 'boss' ? { ...w, name: BOSS.name } : w)) : [newBoss(now, BOSS.name), ...list]))
@@ -3660,9 +3728,10 @@ export const register: Register = (on, options) => {
   on('turn.complete', async ($, e, next) => {
     const id = workerId(e.agentId)
     if (id === 'boss') {
+      // let go first: a store write that fails must never leave auto compact waiting for a turn that is over
+      isTurning = false
       const now = await $.clock.now()
       await update($, turnA, t => ({ ...t, active: false, lastEndedAt: now }))
-      isTurning = false
       // the turn is over: auto compact may run now, never mid-reply
       $.clock.after(500, () => void read($, usageA).then(u => watchAuto($, u.ctxPct)).catch(() => undefined))
       const words = e.isAborted ? 'Durduruldu.' : e.reason === 'error' ? 'Bir hata oldu.' : `Tamamlandı (${fmtDuration(e.durationMs)})`
@@ -3746,32 +3815,44 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('session.compact', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      const mode = e.trigger === 'auto' ? 'auto' : 'manual'
-      patch($, 'boss', (w, at) => {
-        const cleared = clearLoops(w.act, ['baglam-asildi'], at, false).state
-        return {
-          activity: 'compacting',
-          since: at,
-          fault: 'sikistirma',
-          bubble: pick(QUIPS.compact, String(at)),
-          act: applyLoop(cleared, { id: 'sikistirma', at, mode }, at),
-        }
-      })
-      feed($, BOSS, 'compact', `Bağlam sıkıştırılıyor (${e.trigger === 'auto' ? 'otomatik' : 'elle'})`)
-      await flush($)
-    }
-    const result = await next(e)
-    // a compaction by anyone (the engine, /compact, kota-bandi): the office's auto compact cools down after it
-    if (e.agentId === undefined && e.trigger !== 'precompute' && !(result && 'skip' in result && result.skip)) await compacted($)
-    if (e.agentId === undefined) {
+    // the main conversation's own compaction; a precompute (the summary made ahead, in the background, while the
+    // boss may well be at work) installs nothing: the office shows nothing for it
+    const isMain = e.agentId === undefined && e.trigger !== 'precompute'
+    if (!isMain) return next(e)
+    const mode = e.trigger === 'auto' ? 'auto' : 'manual'
+    patch($, 'boss', (w, at) => {
+      const cleared = clearLoops(w.act, ['baglam-asildi'], at, false).state
+      return {
+        activity: 'compacting',
+        since: at,
+        fault: 'sikistirma',
+        bubble: pick(QUIPS.compact, String(at)),
+        act: applyLoop(cleared, { id: 'sikistirma', at, mode }, at),
+      }
+    })
+    feed($, BOSS, 'compact', `Bağlam sıkıştırılıyor (${e.trigger === 'auto' ? 'otomatik' : e.trigger === 'plugin' ? 'eklenti' : 'elle'})`)
+    await flush($)
+    let result: Awaited<ReturnType<typeof next>> | undefined
+    try {
+      result = await next(e)
+    } finally {
+      // whatever came of it (done, vetoed, failed): the boss is back at the desk, never left compacting
+      const done = result !== undefined && !('skip' in result && result.skip)
       patch($, 'boss', (w, at) => ({
         activity: 'idle',
         since: at,
         act: clearLoops(w.act, ['sikistirma', 'baglam-asildi'], at, true).state,
         bubble: 'Masa toparlandı, devam!',
       }))
-      void update($, breakdownA, () => null).catch(() => undefined)
+      if (done) {
+        // a compaction by anyone (the engine, /compact, kota-bandi): the office's auto compact cools down after it
+        await compacted($).catch(() => undefined)
+        // the old (high) % is not the context any more: none is shown until the next reading
+        void update($, usageA, u => ({ ...u, ctxPct: undefined, ctxTokens: undefined })).catch(() => undefined)
+        void update($, breakdownA, () => null)
+          .then(() => $.clock.after(1500, () => void refreshShownBreakdown($).catch(() => undefined)))
+          .catch(() => undefined)
+      }
     }
 
     return result
@@ -3795,6 +3876,8 @@ export const register: Register = (on, options) => {
     // measured afresh after a compaction: its % is the real one again
     if (e.context.percent !== undefined) awaitsMeasure = false
     await watchAuto($, e.context.percent)
+    // the context tab open: its breakdown follows the context (a local estimate, at most once a minute)
+    void refreshShownBreakdown($).catch(() => undefined)
     const five = e.rateLimits.find(l => l.kind === 'five_hour')
     const week = e.rateLimits.find(l => l.kind === 'seven_day')
     const lock = week && week.percentUsed >= 100 ? { id: 'kota-haftalik' as const, resetAt: parseResetMs(week.resetsAt) } : five && five.percentUsed >= 100 ? { id: 'kota-oturum' as const, resetAt: parseResetMs(five.resetsAt) } : undefined
@@ -3917,6 +4000,13 @@ export const register: Register = (on, options) => {
     const settingsOpen = prefs.settings === true
     // (a few files' sizes, cached for 20 s; read only while the settings are open)
     const healthText = settingsOpen ? await resourceLine($, now) : ''
+    // Claude's own threshold when it compacts first (at or below the office's %): the office's is then its backup
+    const engineFirst = auto.isOn && engineAt !== undefined && engineAt <= auto.at ? engineAt : undefined
+    const autoLabel = !auto.isOn
+      ? tx('Oto-sıkıştırma: kapalı', 'Auto-compact: off')
+      : engineFirst !== undefined
+        ? tx(`Oto-sıkıştırma: Claude %${Math.round(engineFirst)} · yedek %${auto.at}`, `Auto-compact: Claude ${Math.round(engineFirst)}% · backup ${auto.at}%`)
+        : `${tx('Oto-sıkıştırma: açık', 'Auto-compact: on')} · %${auto.at}`
     const toolbar = (
       <Box flexDirection="column" gap={1}>
       <Box flexDirection="row" gap={1} alignItems="center" flexWrap="wrap">
@@ -3928,14 +4018,18 @@ export const register: Register = (on, options) => {
       </Box>
       {settingsOpen ? (
       <Box flexDirection="row" gap={1} flexWrap="wrap" alignItems="center">
-        <Button
-          key="auto"
-          label={auto.isOn ? `${tx('Oto-sıkıştırma: açık', 'Auto-compact: on')} · %${auto.at}` : tx('Oto-sıkıştırma: kapalı', 'Auto-compact: off')}
-          variant={auto.isOn ? 'primary' : 'secondary'}
-          onPress={() => void setAuto($, a => ({ ...a, isOn: !a.isOn }))}
-        />
-        {auto.isOn ? <Button key="autoDown" label="−5" onPress={() => void setAuto($, a => ({ ...a, at: a.at - AT_STEP }))} /> : null}
-        {auto.isOn ? <Button key="autoUp" label="+5" onPress={() => void setAuto($, a => ({ ...a, at: a.at + AT_STEP }))} /> : null}
+        {engineFirst !== undefined ? (
+          // Claude compacts first: its threshold leads (bright once the context is past it); the office's % is the backup
+          <Button key="auto" label={autoLabel} variant="primary" onPress={() => void setAuto($, a => ({ ...a, isOn: !a.isOn }))}>
+            {`${tx('Oto-sıkıştırma', 'Auto-compact')}: `}
+            <Text color={(usage.ctxPct ?? 0) >= engineFirst ? '#F59E0B' : undefined} weight={(usage.ctxPct ?? 0) >= engineFirst ? 'bold' : undefined}>{tx(`Claude %${Math.round(engineFirst)}`, `Claude ${Math.round(engineFirst)}%`)}</Text>
+            <Text dimColor>{tx(` · yedek %${auto.at}`, ` · backup ${auto.at}%`)}</Text>
+          </Button>
+        ) : (
+          <Button key="auto" label={autoLabel} variant={auto.isOn ? 'primary' : 'secondary'} onPress={() => void setAuto($, a => ({ ...a, isOn: !a.isOn }))} />
+        )}
+        {auto.isOn ? <Button key="autoDown" label="−5" dimColor={engineFirst !== undefined} onPress={() => void setAuto($, a => ({ ...a, at: a.at - AT_STEP }))} /> : null}
+        {auto.isOn ? <Button key="autoUp" label="+5" dimColor={engineFirst !== undefined} onPress={() => void setAuto($, a => ({ ...a, at: a.at + AT_STEP }))} /> : null}
         <Button key="compact" label={tx('Şimdi sıkıştır', 'Compact now')} onPress={() => compactNow($)} />
         <Button
           key="motion"

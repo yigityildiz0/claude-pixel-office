@@ -288,7 +288,7 @@ export function breakdownHud(b: Breakdown, width: number): { svg: string; alt: s
     parts.push(`<rect x="${n1(x)}" y="${PAD + 72}" width="${n1(w)}" height="14" fill="${CATEGORY_COLORS[i % CATEGORY_COLORS.length]}"><title>${esc(`${categoryName(c.name)}: ${fmtTokens(c.tokens)}`)}</title></rect>`)
     x += w
   })
-  if (b.autocompact !== undefined) parts.push(`<rect x="${n1(PAD + 18 + (bw * b.autocompact) / 100)}" y="${PAD + 66}" width="2" height="26" fill="${C.text}"><title>${t('Otomatik sıkıştırma eşiği · motor')}</title></rect>`)
+  if (b.autocompact !== undefined) parts.push(`<rect x="${n1(PAD + 18 + (bw * b.autocompact) / 100)}" y="${PAD + 66}" width="2" height="26" fill="${C.text}"><title>${t('Otomatik sıkıştırma eşiği · Claude')}</title></rect>`)
   const cols = iw >= 700 ? 3 : 2
   const cw = bw / cols
   used.forEach((c, i) => {

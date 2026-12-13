@@ -89,6 +89,36 @@ export function isForeign(a: Pick<CvAgent, 'platform' | 'startedAt' | 'lastAt' |
 /** A run this chat's host launched (its swarm, a script's codex): this chat's, with no shell desk of its own to find. */
 export const isMine = (a: Pick<CvAgent, 'host'>, myHost?: number): boolean => a.host !== undefined && myHost !== undefined && a.host === myHost
 
+/** How far up a parent chain is followed (Kadran caps the depth at 8 too). */
+export const ROOT_STEPS = 8
+
+/**
+ * The top run a subagent hangs from, followed up its parents in `byId` (at most ROOT_STEPS steps): itself for a top
+ * run, undefined when a parent is not listed (nothing to judge it by).
+ */
+export function rootOf<T extends Pick<CvAgent, 'id' | 'parent' | 'depth'>>(a: T, byId: ReadonlyMap<string, T>): T | undefined {
+  let cur = a
+  for (let i = 0; i <= ROOT_STEPS; i++) {
+    if (cur.depth === 0 || !cur.parent) return cur
+    const up = byId.get(cur.parent)
+    if (!up || up.id === cur.id) return undefined
+    cur = up
+  }
+
+  return undefined
+}
+
+/**
+ * Whether a subagent is another chat's: its top run is, by `isOthers` (the rule the top run itself is seated by).
+ * A subagent has no host, claim or call of its own, so it is judged through its root; a top run, or one whose root
+ * is not listed, is never foreign here.
+ */
+export function isForeignBranch<T extends Pick<CvAgent, 'id' | 'parent' | 'depth'>>(a: T, byId: ReadonlyMap<string, T>, isOthers: (root: T) => boolean): boolean {
+  const root = rootOf(a, byId)
+
+  return root !== undefined && root.id !== a.id && isOthers(root)
+}
+
 const same = (x: CvAgent, y: CvAgent): boolean => {
   if (x.platform !== y.platform || x.depth !== 0 || y.depth !== 0) return false
   if (x.model && y.model && splitEffort(x.model).model !== splitEffort(y.model).model) return false

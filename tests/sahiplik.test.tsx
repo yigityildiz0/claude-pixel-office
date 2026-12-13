@@ -3,7 +3,7 @@ import { expect } from 'claude-code/testing'
 import { test } from './zaman'
 
 import type { CvAgent } from '../hooks/cetvel'
-import { CLAIMED_MAX, HOST_ARGV, OWN_AFTER_MS, OWN_MAX, OWN_TTL_MS, carryClaim, isForeign, isMine, isOwnFile, loadOthers, ownFileName, parseOwn, pruneOwn, readHostPid, viaOfCall, type ClaimMemo, type Own, type OwnCache } from '../hooks/sahiplik'
+import { CLAIMED_MAX, HOST_ARGV, OWN_AFTER_MS, OWN_MAX, OWN_TTL_MS, carryClaim, isForeign, isForeignBranch, isMine, isOwnFile, loadOthers, ownFileName, parseOwn, pruneOwn, readHostPid, rootOf, ROOT_STEPS, viaOfCall, type ClaimMemo, type Own, type OwnCache } from '../hooks/sahiplik'
 import { agentsOfProcesses, readProcessRows } from '../hooks/surec'
 
 const T = Date.UTC(2026, 11, 13, 9, 0, 0)
@@ -160,4 +160,31 @@ test('book: the other chats\' fresh files are read (this chat\'s own and stale o
   // a listing that fails is no records and no crash
   const broken = { fs: { list: async () => Promise.reject(new Error('x')), read: async () => '' } } as never
   expect(await loadOthers(broken, '/d', 'me', T, new Map())).toEqual([])
+})
+
+test('branch: a subagent is judged through its top run: another chat\'s root makes its whole branch foreign; an unlisted parent or a top run never is', () => {
+  const root = run({ id: 'cx-000000000000000a' })
+  const child = run({ id: 'cx-000000000000000b', depth: 1, parent: root.id })
+  const grandchild = run({ id: 'cx-000000000000000c', depth: 2, parent: child.id })
+  const orphan = run({ id: 'cx-000000000000000d', depth: 1, parent: 'cx-00000000000000ff' })
+  const byId = new Map([root, child, grandchild, orphan].map(a => [a.id, a] as const))
+  expect(rootOf(grandchild, byId)?.id).toBe(root.id)
+  expect(rootOf(root, byId)?.id).toBe(root.id)
+  expect(rootOf(orphan, byId)).toBeUndefined()
+  // the root is another chat's (its call matches that chat's book): every level under it is too
+  const others: Own[] = [{ v: 'gpt', t: T - 2000 }]
+  const judge = (r: CvAgent) => isForeign(r, [], others)
+  expect(isForeign(child, [], others)).toBe(false)
+  expect(isForeignBranch(child, byId, judge)).toBe(true)
+  expect(isForeignBranch(grandchild, byId, judge)).toBe(true)
+  // a top run is judged by itself, an orphan by nothing
+  expect(isForeignBranch(root, byId, judge)).toBe(false)
+  expect(isForeignBranch(orphan, byId, judge)).toBe(false)
+  // this chat's own root: its branch is ours
+  expect(isForeignBranch(child, byId, r => isForeign(r, [{ v: 'gpt', t: T - 500 }], others))).toBe(false)
+  // a loop in the parents (a broken file) ends, judged by nothing
+  const a1 = run({ id: 'cx-0000000000000011', depth: 1, parent: 'cx-0000000000000012' })
+  const a2 = run({ id: 'cx-0000000000000012', depth: 1, parent: 'cx-0000000000000011' })
+  expect(rootOf(a1, new Map([a1, a2].map(a => [a.id, a] as const)))).toBeUndefined()
+  expect(ROOT_STEPS).toBe(8)
 })

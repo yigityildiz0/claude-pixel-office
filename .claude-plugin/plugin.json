@@ -1,7 +1,7 @@
 {
   "name": "piksel-ofis",
-  "version": "4.0.1",
-  "description": "Claude'un çalışmasını sohbetin yanında, yukarıdan görülen tek odalı canlı bir piksel ofis olarak gösterir: kim ne yapıyor, takılan var mı, seni bekleyen var mı.",
+  "version": "4.1.0",
+  "description": "Claude Code'un içinde çalışan bir mod: ayrı uygulama, pencere ya da sunucu değildir. Claude'un çalışmasını sohbetin yanındaki panelde, yukarıdan görülen tek odalı canlı bir piksel ofis olarak gösterir: kim ne yapıyor, takılan var mı, seni bekleyen var mı.",
   "author": {
     "name": "yigityildiz0",
     "url": "https://github.com/yigityildiz0"

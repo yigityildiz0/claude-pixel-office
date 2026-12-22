@@ -307,6 +307,7 @@ const RX = {
   deploy:
     /\bwrangler deploy\b|(^|[;&|]\s*)(npx\s+)?vercel(\s+(deploy|--prod)\b|\s*($|[;&|]))|\bnpm publish\b(?![^;&|]*--dry-run)|\bgit push\b[^;&|]*\s(\S+\s+)?(HEAD:|\+)?(main|master|prod|production)(?=\s|$|[;&|])/i,
   git: /\bgit (commit|merge|rebase|checkout -b|switch -c|branch|worktree|push|tag)\b|\bgh pr (create|merge)\b/i,
+  push: /\bgit push\b(?![^;&|]*--dry-run)|\bgh release create\b/i,
   tail: /\btail -f\b|Get-Content .* -Wait/i,
   compile: /\b(npm|pnpm|yarn|pip|uv|cargo) (install|i|ci|add|build)\b|\btsc\b|\bnpx .*tsc|\bcargo build\b|\bmake\b|\bdotnet build\b/i,
   archive: /\b(zip|tar|7z|Compress-Archive|robocopy)\b|\bcp -r\b/i,
@@ -680,6 +681,8 @@ export function pickActivity(f: ToolFacts, trail: readonly ActMark[], seed: stri
     }
     // geçen test eski hatayı siler (bug-fix/dedektif/megafon artık ondan beslenmez)
     if (isTest) mark.s = 'ok'
+    // yayın gerçekten çıktı: çağrı anında değil, başarıyla dönünce
+    else if (shell && (RX.deploy.test(f.cmd ?? '') || RX.push.test(f.cmd ?? ''))) mark.s = 'yayin'
     if (t.name === 'Agent' || t.name === 'Task' || t.name === 'Workflow' || t.short === 'start_session') return { ev: 'handoff-baton', mark }
 
     return { mark }

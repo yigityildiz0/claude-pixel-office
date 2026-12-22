@@ -5,7 +5,7 @@ import type { IsAraci } from './oda-esya'
 import type { MaskotAdi } from './maskot-ortak'
 
 export type Durum = 'calisiyor' | 'dusunuyor' | 'bekliyor' | 'takildi' | 'bitti' | 'bos'
-export type OdaKisi = { id: string; ad: string; is?: string; arac: IsAraci; maskot: MaskotAdi; durum: Durum; /** İşi durduruldu ya da kendiliğinden yeniden deniyor. */ ek?: 'iptal' | 'deneyen'; hal?: Hal; /** Yeni gelenin masası boştur (0), zamanla dolar (1); yerleşmişte yazılmaz. */ kidem?: 0 | 1 }
+export type OdaKisi = { id: string; ad: string; is?: string; arac: IsAraci; maskot: MaskotAdi; durum: Durum; /** İşi durduruldu ya da kendiliğinden yeniden deniyor. */ ek?: 'iptal' | 'deneyen'; hal?: Hal; /** Üst üste hata aldı: masasında lastik ördek. */ ordek?: true; /** Uzun süredir çalışıyor: biriken fincan sayısı. */ fincan?: 1 | 2 | 3; /** Yeni gelenin masası boştur (0), zamanla dolar (1); yerleşmişte yazılmaz. */ kidem?: 0 | 1 }
 /** Odanın kaç kişilik kurulduğu: kişi sayısı oynadıkça değişmez, yerler numaralıdır (oda-yol.ts). */
 export type Kapasite = { masa: number; koltuk: number; banko: number }
 export type OdaGirdi = {

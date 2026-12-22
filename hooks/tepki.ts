@@ -7,12 +7,13 @@ import type { TurAdi } from './turler'
 import { sec } from './dil'
 import { DURUM } from './durum'
 import { durumOf } from './kisi'
-import { ESYA_SOZU, HAVALI, ISTIFA, KIRBAC_SOZU, PES, type Ruh, SOZ, type Soz, TUR_SOZU } from './sozler'
+import { FILM_MS, type OzelAn, ozelAn } from './esya-hareket'
+import { ESYA_SOZU, HAVALI, ISTIFA, KIRBAC_SOZU, OZEL_SOZ, PES, type Ruh, SOZ, type Soz, TACIM, TUR_SOZU } from './sozler'
 
 const tepkiA = atom({ plugin: 'piksel-ofis', key: 'tepki' } as const, DURUM.tepki.ilk, DURUM.tepki.sekil)
 
 export type EsyaAdi = keyof typeof ESYA_SOZU
-export const TEPKI_MS: Readonly<Record<Dokunma['tur'], number>> = { soz: 3200, kirbac: 6000, esya: 2600 }
+export const TEPKI_MS: Readonly<Record<Dokunma['tur'], number>> = { soz: FILM_MS, kirbac: 6000, esya: FILM_MS }
 /** Bu kadar arayla gelen dokunuşlar art arda sayılır. */
 const ARDARDA_MS = 4000
 
@@ -42,8 +43,10 @@ export function dokun(s: TepkiDurumu, d: { hedef: string; tur: Dokunma['tur']; a
   const anahtar = `${tur}:${hedef}`
   const son = s.soz?.[anahtar]
   const adim = adet > 1 ? 1 + (Math.imul(Math.floor(now / 7) + (s.say ?? 0) * 31, 2654435761) >>> 0) % (adet - 1) : 0
-  const no = son === undefined ? (Math.floor(now / 1000) + hedef.length) % adet : (son + adim) % adet
   const n = s.son && s.son.hedef === hedef && s.son.tur === tur && now - s.son.at < ARDARDA_MS ? s.son.n + 1 : 1
+  // kişinin son sözü karakterinin kendi sözüdür: her üçüncü dokunuşta sıra ona gelir
+  const kendi = tur === 'soz' && n % 3 === 0 && son !== adet - 1
+  const no = kendi ? adet - 1 : son === undefined ? (Math.floor(now / 1000) + hedef.length) % adet : (son + adim) % adet
 
   // en yeni dokunuş sonda durur; gün boyu gelip geçenlerin kaydı birikmez
   const { [anahtar]: _eski, ...kalan } = s.soz ?? {}
@@ -52,27 +55,40 @@ export function dokun(s: TepkiDurumu, d: { hedef: string; tur: Dokunma['tur']; a
   return { ...s, say: (s.say ?? 0) + 1, soz, son: { hedef, tur, no, at: now, n } }
 }
 
+/** Patronun tacı bu dokunuşta düşer. */
+export const TAC_N = 4
 /** Söylenecek söz; gizli sürprizler sayıya bakar (listesi .plan klasöründe). */
 export function sozOf(d: Dokunma, ruh: Ruh, tur: TurAdi): Soz {
   if (d.tur === 'kirbac' && d.n >= 5 && d.n % 5 === 0) return ISTIFA
   if (d.tur === 'soz' && ruh === 'patron' && d.n >= 7 && d.n % 7 === 0) return PES
+  if (d.tur === 'soz' && ruh === 'patron' && d.n % 7 === TAC_N) return TACIM
   const l = sozlerOf(ruh, tur, d.tur)
 
   return l[d.no % l.length] as Soz
 }
 export const havali = (d: Pick<Dokunma, 'hedef' | 'n'>): boolean => d.hedef.startsWith('esya:kedi') && d.n % 3 === 0
+/** Karakterin kendi hareketi: kendi sözünü söylerken. */
+export const kendiSozu = (s: Soz, tur: TurAdi): boolean => s === TUR_SOZU[tur]
 export const esyaSozu = (d: Dokunma): readonly string[] => {
   const ad = d.hedef.slice(5).split('#')[0] as EsyaAdi
   const l = ESYA_SOZU[ad]
-  const b = havali(d) ? HAVALI : l[d.no % l.length]
+  const o: OzelAn | undefined = ozelAn(ad, d.n)
+  const b = havali(d) ? HAVALI : o ? OZEL_SOZ[o] : l[d.no % l.length]
 
   return b ? [sec(...(b as [string, string, string, string, string]))] : []
 }
 
 /** Dokunulunca: durum yazılır, süresi dolunca kendiliğinden kalkar. */
-export async function dokunus($: EngineInterface, hedef: string, tur: Dokunma['tur'], adet: number): Promise<void> {
+export async function dokunus($: EngineInterface, hedef: string, tur: Dokunma['tur'], adet: number, gorulen?: (d: Dokunma) => void): Promise<void> {
   const now = await $.clock.now()
-  await update($, tepkiA, s => dokun(s, { hedef, tur, adet, now }))
+  let son: Dokunma | undefined
+  await update($, tepkiA, s => {
+    const y = dokun(s, { hedef, tur, adet, now })
+    son = y.son
+
+    return y
+  })
+  if (son) gorulen?.(son)
   void $.clock.after(TEPKI_MS[tur], () => void update($, tepkiA, s => (s.son?.at === now ? { ...s, son: undefined } : s)).catch(() => undefined))
 }
 /** Kırbacı alır ya da yerine bırakır. */

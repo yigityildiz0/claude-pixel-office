@@ -1,5 +1,7 @@
 // Dokununca söylenenler: beş dilde, her dilin kendi söyleyişiyle (çeviri değil). Her sözün dar oda için kısası vardır.
 import { dil } from './dil'
+import type { OzelAn } from './esya-hareket'
+import { KADRO_OZEL } from './maskotlar'
 import type { HareketAdi, TurAdi } from './turler'
 
 /** TR, EN, DE, ES, FR */
@@ -54,17 +56,15 @@ export const SOZ: Readonly<Record<Ruh, readonly Soz[]>> = {
 
 /** Her maskotun kendi sözü: ötekilerin arasına karışır. */
 export const TUR_SOZU: Readonly<Record<TurAdi, Soz>> = {
-  claude: { h: 'dans', s: ['Yengeç dansı!', 'Crab dance!', 'Krabbentanz!', '¡Baile del cangrejo!', 'La danse du crabe !'], k: ['Kıtır!', 'Snip!', 'Klack!', '¡Clac!', 'Clac !'] },
-  codex: { h: 'sasir', s: ['Bip! İstem alındı.', 'Beep! Prompt received.', 'Piep! Prompt ist da.', '¡Bip! Recibido.', 'Bip ! Bien reçu.'], k: ['Bip!', 'Beep!', 'Piep!', '¡Bip!', 'Bip !'] },
+  // karakteri kadroya göre değişenler kendi dosyasından konuşur
+  ...KADRO_OZEL.soz,
   argon: { h: 'kutla', s: ['Yerçekimi mi? O ne?', 'Gravity? What’s that?', 'Schwerkraft? Nie gehört.', '¿Gravedad? ¿Qué es eso?', 'La gravité ? Connais pas.'], k: ['Uuuç!', 'Whee!', 'Hui!', '¡Uy!', 'Hop !'] },
-  harici: { h: 'kutla', s: ['Yıldızlar benden yana.', 'The stars are with me.', 'Die Sterne stehen gut.', 'Tengo buena estrella.', 'Les étoiles me suivent.'], k: ['Parla!', 'Shine!', 'Funkel!', '¡Brilla!', 'Brille !'] },
   deepseek: { h: 'kutla', s: ['Derinlere dalıyorum!', 'Diving deep!', 'Ab in die Tiefe!', '¡Me sumerjo!', 'Je plonge !'], k: ['Fışş!', 'Splash!', 'Platsch!', '¡Splash!', 'Plouf !'] },
   glm: { h: 'asker', s: ['Taş gibi sağlamım.', 'Solid as a rock.', 'Hart wie Stein.', 'Firme como una roca.', 'Solide comme un roc.'], k: ['Güm!', 'Thud!', 'Bumm!', '¡Pum!', 'Boum !'] },
   qwen: { h: 'omuz', s: ['Hu huu, gece benim.', 'Hoot, the night is mine.', 'Uhu, die Nacht ist mein.', 'Uh uh, la noche es mía.', 'Hou hou, la nuit est à moi.'], k: ['Hu huu!', 'Hoot!', 'Uhu!', '¡Uh uh!', 'Hou hou !'] },
   kimi: { h: 'ofla', s: ['Biraz hilal olayım.', 'Crescent mode on.', 'Kurz mal Halbmond.', 'Me pongo en luna nueva.', 'Je passe en croissant.'], k: ['Işıl!', 'Glow!', 'Schimmer!', '¡Brillo!', 'Lueur !'] },
   grok: { h: 'kutla', s: ['Kalkışa üç, iki, bir…', 'Liftoff in three, two…', 'Start in drei, zwei…', 'Despegue en tres, dos…', 'Décollage : trois, deux…'], k: ['Vuuş!', 'Whoosh!', 'Wusch!', '¡Fiuu!', 'Vroum !'] },
   llama: { h: 'gul', s: ['Tükürmem, söz.', 'I won’t spit, promise.', 'Ich spucke nicht, Ehrenwort.', 'No escupo, lo prometo.', 'Je ne crache pas, promis.'], k: ['Mee!', 'Hum!', 'Määh!', '¡Mee!', 'Mêê !'] },
-  diger: { h: 'selam', s: ['Ben yeniyim, tanışalım.', 'I’m new here, hi!', 'Bin neu hier, hallo!', 'Soy nuevo, ¡hola!', 'Je débarque, salut !'], k: ['Merhaba', 'Hello', 'Hallo', 'Hola', 'Coucou'] },
 }
 
 /** Kırbaç değince: önce irkilir, sonra hızlanır (ya da itiraz eder). */
@@ -86,6 +86,22 @@ export const KIRBAC_SOZU: Readonly<Record<Ruh, readonly Soz[]>> = {
 /** Gizli sürprizler (listesi .plan klasöründe). */
 export const PES: Soz = { h: 'dans', s: ['Tamam, sen kazandın!', 'Okay, you win!', 'Na gut, du gewinnst!', '¡Vale, tú ganas!', 'Bon, tu as gagné !'], k: ['Pes!', 'You win!', 'Du siegst!', '¡Ganas!', 'Gagné !'] }
 export const ISTIFA: Soz = { h: 'ofla', s: ['İstifa ediyorum! …Şaka.', 'I quit! …Kidding.', 'Ich kündige! …Scherz.', '¡Dimito! …Es broma.', 'Je démissionne ! …Je blague.'], k: ['Şaka!', 'Kidding!', 'Scherz!', '¡Broma!', 'Je blague'] }
+export const TACIM: Soz = { h: 'sasir', s: ['Eyvah, tacım düştü!', 'Oh no, my crown!', 'O nein, meine Krone!', '¡Ay, mi corona!', 'Oh non, ma couronne !'], k: ['Eyvah!', 'Oh no!', 'O nein!', '¡Ay!', 'Oh non !'] }
+/** Eşyaya art arda dokununca çıkan anların sözü. */
+export const OZEL_SOZ: Readonly<Record<OzelAn, Bes>> = {
+  penguen: ['Kapıyı kapat, üşüyorum!', 'Shut the door, brr!', 'Tür zu, es zieht!', '¡Cierra, que hace frío!', 'Ferme, j’ai froid !'],
+  denizalti: ['Periskop yukarı!', 'Up periscope!', 'Sehrohr ausfahren!', '¡Arriba periscopio!', 'Périscope !'],
+  kelebek: ['Bak, misafir geldi.', 'Look, a visitor.', 'Schau, Besuch.', 'Mira, una visita.', 'Tiens, une visite.'],
+  kapatac: ['Kapatıp açtın mı?', 'Tried off and on again?', 'Schon neu gestartet?', '¿Apagar y encender?', 'Éteindre et rallumer ?'],
+  rekor: ['Yeni rekor!', 'New high score!', 'Neuer Rekord!', '¡Nuevo récord!', 'Nouveau record !'],
+  gecit: ['Burayı görmedin, tamam mı?', 'You saw nothing, okay?', 'Du hast nichts gesehen, ja?', 'Aquí no has visto nada.', 'Tu n’as rien vu, hein ?'],
+  fare: ['Peynir benimdi!', 'That cheese was mine!', 'Der Käse war meiner!', '¡Ese queso era mío!', 'C’était mon fromage !'],
+  balik: ['Bardağımda balık var.', 'There’s a fish in here.', 'Da schwimmt ein Fisch.', 'Aquí hay un pez.', 'Il y a un poisson.'],
+  gok: ['İyi yolculuklar!', 'Safe travels!', 'Gute Reise!', '¡Buen viaje!', 'Bon voyage !'],
+  guguk: ['Guguk! Guguk!', 'Cuckoo! Cuckoo!', 'Kuckuck! Kuckuck!', '¡Cucú! ¡Cucú!', 'Coucou ! Coucou !'],
+  pizza: ['Pizza geldi!', 'Pizza’s here!', 'Pizza ist da!', '¡Llegó la pizza!', 'La pizza est là !'],
+  kedi: ['Asıl patron benim.', 'I’m the real boss.', 'Der Boss bin ich.', 'Aquí mando yo.', 'Le chef, c’est moi.'],
+}
 export const HAVALI: Bes = ['Havalı, değil mi?', 'Cool, right?', 'Cool, oder?', 'Mola, ¿eh?', 'Classe, non ?']
 
 /** Eşyaya dokununca: ortak odalar, dam, kapı, asansör, depolar, kamyon; her birinin iki sözü var. */
@@ -97,7 +113,8 @@ export const ESYA_SOZU = {
   sunucu: [['Vın vın, hepsi yeşil.', 'Humming, all green.', 'Surrt, alles grün.', 'Zumbando, todo verde.', 'Ça ronronne, tout vert.'], ['Burası biraz sıcak.', 'Warm in here.', 'Warm hier drin.', 'Qué calor hace aquí.', 'Il fait chaud ici.']],
   oyun: [['Önce iş, sonra oyun.', 'Work first, play later.', 'Erst die Arbeit!', 'Primero el trabajo.', 'Le travail d’abord.'], ['Rekor hâlâ patronda.', 'The boss holds the record.', 'Der Chef hält den Rekord.', 'El récord es del jefe.', 'Le record est au chef.']],
   kapi: [['Tık tık! Kimse yok.', 'Knock knock! Nobody.', 'Klopf, klopf! Keiner da.', '¡Toc, toc! No hay nadie.', 'Toc toc ! Personne.'], ['Buyurun, açık!', 'Come in, it’s open!', 'Herein, ist offen!', '¡Pase, está abierto!', 'Entrez, c’est ouvert !']],
-  bekleyen: [['Onayını bekliyorum.', 'Waiting for your okay.', 'Ich warte auf dein Okay.', 'Espero tu visto bueno.', 'J’attends ton accord.'], ['Buradayım, kapıda!', 'Over here, at the door!', 'Hier, an der Tür!', '¡Aquí, en la puerta!', 'Ici, à la porte !']],
+  // bu bölge yalnız bankoda kimse yokken vardır: bekleyen varmış gibi konuşmaz
+  bekleyen: [['Şimdilik sıra yok.', 'No line right now.', 'Gerade keine Schlange.', 'Ahora no hay cola.', 'Personne pour l’instant.'], ['Onay isteyen buraya gelir.', 'Approvals wait here.', 'Hier wartet, wer Okay braucht.', 'Aquí se piden permisos.', 'Ici, on attend ton accord.']],
   yolda: [['Yolda, geliyor.', 'On the way.', 'Kommt gleich.', 'Está en camino.', 'En chemin.'], ['Birazdan burada.', 'Here in a sec.', 'Gleich da.', 'Llega enseguida.', 'Il arrive.']],
   depo: [['Kasalar sayıldı, tamam.', 'Crates counted, all good.', 'Kisten gezählt, passt.', 'Cajas contadas, todo bien.', 'Caisses comptées, c’est bon.'], ['Ağır bunlar!', 'These are heavy!', 'Ganz schön schwer!', '¡Cómo pesan!', 'C’est lourd !']],
   su: [['Şırıl şırıl.', 'Drip, drop.', 'Plitsch, platsch.', 'Plin, plin.', 'Plic, ploc.'], ['Hafızam burada.', 'My memory!', 'Mein Gedächtnis!', '¡Mi memoria!', 'Ma mémoire !']],

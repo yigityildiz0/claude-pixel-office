@@ -39,7 +39,9 @@ export type HudInput = {
   /** bu dilimin küçük olayları ve kişilerin o süredeki hâli */
   olaylar?: Canli['olaylar']
   ozel?: Canli['ozel']
+  gun?: Canli['gun']
   kar?: boolean
+  anlar?: Canli['anlar']
 }
 
 /** Bir pencerenin kullanımı ve bu hızla ne olacağı. */
@@ -127,7 +129,7 @@ export function hudSvg(input: HudInput, ham: HamSahne = hamSahne(input)): Hud {
   const { gelenler, ...oda } = ham
   const b = input.bellek ?? ilerlet(undefined, oda, gelenler, input.now, false)
   const sahne: OdaSahne = { ...oda, kisiler: gelenler }
-  const canli = input.motion ? { now: input.now, bellek: b, kurulan: input.kurulan, olaylar: input.olaylar, ozel: input.ozel, kar: input.kar } : undefined
+  const canli = input.motion ? { now: input.now, bellek: b, kurulan: input.kurulan, olaylar: input.olaylar, ozel: input.ozel, gun: input.gun ?? (input.kar ? ('yilbasi' as const) : undefined), anlar: input.anlar } : undefined
   let r = odaSvg({ ...sahne, canli }, b.plan)
   if (canli && r.svg.length >= EN_UZUN - 4000) r = odaSvg(sahne, b.plan)
 

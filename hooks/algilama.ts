@@ -2,6 +2,8 @@ import { MASA_MS, masaIlerlet } from './masa'
 import { DURUM, PANE, setNews } from './durum'
 import { durumOf, kilitOf } from './kisi'
 import { paint } from './cizim'
+import { defteriYukle } from './defter'
+import { EN_COK, GOSTERI_MS, gercekVar, komutOf } from './gosteri'
 import { loadTercih } from './tercih'
 import { combine } from './maliyet'
 import { PROFILE_DEFAULT } from './logic'
@@ -127,6 +129,7 @@ import { boundsOf, parseKadranCost, parseScan, type KadranCost } from './maliyet
 
 const breakdownA = atom({ plugin: 'piksel-ofis', key: 'breakdown' } as const, DURUM.breakdown.ilk, DURUM.breakdown.sekil)
 const costsA = atom({ plugin: 'piksel-ofis', key: 'costs' } as const, DURUM.costs.ilk, DURUM.costs.sekil)
+const gosteriA = atom({ plugin: 'piksel-ofis', key: 'gosteri' } as const, DURUM.gosteri.ilk, DURUM.gosteri.sekil)
 const prefsA = atom({ plugin: 'piksel-ofis', key: 'prefs' } as const, DURUM.prefs.ilk, DURUM.prefs.sekil)
 const themeA = atom({ plugin: 'piksel-ofis', key: 'theme' } as const, DURUM.theme.ilk, DURUM.theme.sekil)
 const turnA = atom({ plugin: 'piksel-ofis', key: 'turn' } as const, DURUM.turn.ilk, DURUM.turn.sekil)
@@ -845,6 +848,7 @@ async function flushOnce($: $): Promise<void> {
     const now = await $.clock.now()
     if (changes.length > 0) {
       let isNews = false
+      let gercek = false
       await update($, workersA, list => {
         const out = changes.reduce((acc, fn) => {
           try {
@@ -858,10 +862,13 @@ async function flushOnce($: $): Promise<void> {
         }, list)
         const settled = handBack(list, out, now).map(w => masali(settleDesk(w, now), now))
         isNews = newsMark(list, now) !== newsMark(settled, now)
+        gercek = gercekVar(settled, now)
 
         return settled
       })
       if (isNews) setNews(now)
+      // gerçek iş geldi: gösteri burada biter; panel kapalıyken gelip giden iş de onu geri getirmez
+      if (gercek && (await read($, gosteriA))) await update($, gosteriA, () => null)
       changes = []
       for (const fn of afters) fn()
       afters = []
@@ -2805,6 +2812,7 @@ export function algilama(on: On, options: Parameters<Register>[1]): void {
     const result = await next(e)
     // the language, the motion and the size chosen in any chat hold in this one
     await loadTercih($, () => uygulamaDili($))
+    await defteriYukle($).catch(() => undefined)
     // the same process under a new id: another conversation, with a team of its own
     const was = chat
     if (was !== undefined && (await chatOf($)) !== was) await freshOffice($)
@@ -2817,10 +2825,16 @@ export function algilama(on: On, options: Parameters<Register>[1]): void {
     changeWorkers($, (list, at) => list.map(w => ({ ...w, act: clearLoops(w.act, 'api', at, true).state })))
     await $.command.register({
       name: 'ofis',
-      description: tx(
-        'Claude Ofis panelini açar: kim ne yapıyor, takılan var mı, seni bekleyen var mı.',
-        'Opens the Claude Office pane: who is doing what, who is stuck, who waits for you.',
+      description: sec(
+        'Claude Ofis panelini açar: kim ne yapıyor, takılan var mı, seni bekleyen var mı. Claude Code içinde çalışan bir mod; ayrı uygulama değil. "demo 12" gösteri yapar, token harcamaz.',
+        'Opens the Claude Office pane: who is doing what, who is stuck, who waits for you. A mod that runs inside Claude Code, not a separate app. "demo 12" plays a demo and spends no tokens.',
+        'Öffnet das Claude-Büro: wer woran arbeitet, wer festhängt, wer auf dich wartet. Ein Mod in Claude Code, keine eigene App. "demo 12" zeigt eine Vorführung, ohne Tokens.',
+        'Abre la oficina de Claude: quién hace qué, quién está atascado, quién te espera. Un mod dentro de Claude Code, no una app aparte. "demo 12" hace una demostración sin gastar tokens.',
+        'Ouvre le bureau Claude : qui fait quoi, qui bloque, qui t’attend. Un mod dans Claude Code, pas une appli à part. "demo 12" lance une démo, sans dépenser de tokens.',
       ),
+      argumentHint: `[demo [0-${EN_COK}] | demo ${tx('dur', 'stop')}]`,
+      // it only opens a pane: no need to wait for the turn to end
+      immediate: true,
     })
     touch($, now)
     // every recurring job on one adaptive timer, made afresh (a second `session.start`, a /clear, never doubles them)
@@ -2904,7 +2918,29 @@ export function algilama(on: On, options: Parameters<Register>[1]): void {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  on('command.run', { command: 'ofis' }, async $ => {
+  on('command.run', { command: 'ofis' }, async ($, e) => {
+    const k = komutOf(e.args)
+    if (k.tur === 'yardim')
+      return { text: sec('Kullanım: /ofis, /ofis demo 40, /ofis demo dur', 'Usage: /ofis, /ofis demo 40, /ofis demo stop', 'So geht es: /ofis, /ofis demo 40, /ofis demo stop', 'Uso: /ofis, /ofis demo 40, /ofis demo stop', 'Utilisation : /ofis, /ofis demo 40, /ofis demo stop') }
+    if (k.tur === 'dur') {
+      const vardi = (await read($, gosteriA)) !== null
+      await update($, gosteriA, () => null)
+      await paint($).catch(() => undefined)
+
+      return { text: vardi ? sec('Gösteri bitti.', 'The demo is over.', 'Die Vorführung ist zu Ende.', 'La demostración terminó.', 'La démo est terminée.') : sec('Süren gösteri yok.', 'No demo is running.', 'Es läuft keine Vorführung.', 'No hay ninguna demostración en marcha.', 'Aucune démo en cours.') }
+    }
+    if (k.tur === 'basla') {
+      const bas = await $.clock.now()
+      // the demo never hides real work: an agent on the job or a question for you comes first
+      if (gercekVar(await read($, workersA), bas))
+        return { text: sec('Şu an gerçek ajanlar çalışıyor ya da biri seni bekliyor; gösteri onları gizlerdi. İş bitince yeniden dene.', 'Real agents are at work or someone waits for you; a demo would hide them. Try again when they are done.', 'Gerade arbeiten echte Agenten, oder jemand wartet auf dich; die Vorführung würde sie verdecken. Versuch es danach noch einmal.', 'Hay agentes de verdad trabajando o alguien te espera; la demostración los taparía. Prueba cuando acaben.', 'De vrais agents travaillent ou quelqu’un t’attend ; la démo les cacherait. Réessaie quand ils auront fini.') }
+      await update($, gosteriA, () => ({ n: k.n, bas }))
+      $.clock.after(GOSTERI_MS, () => void update($, gosteriA, g => (g?.bas === bas ? null : g)).then(() => paint($)).catch(() => undefined))
+      void paint($).catch(() => undefined)
+      const yer = await $.ui.open({ id: PANE, title: TITLE })
+      if (yer.isPlaced)
+        return { text: sec(`Gösteri başladı: ${k.n} uydurma ajan, en çok 3 dakika. Token harcamaz. Bitirmek için: /ofis demo dur`, `Demo running: ${k.n} made-up agents, 3 minutes at most. It spends no tokens. To end it: /ofis demo stop`, `Vorführung läuft: ${k.n} erfundene Agenten, höchstens 3 Minuten. Sie kostet keine Tokens. Beenden: /ofis demo stop`, `Demostración en marcha: ${k.n} agentes inventados, 3 minutos como mucho. No gasta tokens. Para terminarla: /ofis demo stop`, `Démo lancée : ${k.n} agents inventés, 3 minutes au plus. Elle ne dépense aucun token. Pour l’arrêter : /ofis demo stop`) }
+    }
     const placed = await $.ui.open({ id: PANE, title: TITLE })
 
     return {

@@ -19,6 +19,9 @@ import type { OdaBellek, Parca } from './oda-yol'
 import { canliCiz, kediGezisi, kediYeri } from './oda-canli'
 import type { Ozel } from './oda-canli'
 import type { Olay } from './olay'
+import type { An } from './anlar'
+import { FINCAN, ORDEK, SUS } from './an-ciz'
+import type { Gun } from './an-ciz'
 
 export type OdaSahne = OdaGirdi & {
   tema: Tema
@@ -48,8 +51,12 @@ export type Canli = {
   olaylar?: readonly Olay[]
   /** Olay, bakışma ve alkış süresince kişilerin hâli. */
   ozel?: ReadonlyMap<string, readonly Ozel[]>
-  /** Yılbaşı haftası. */
-  kar?: boolean
+  /** Özel gün: duvarda ve patronun masasında küçük süs. */
+  gun?: Gun
+  /** İşten doğan kısa anlar. */
+  anlar?: readonly An[]
+  /** Dokunulan eşya: kendisi kıpırdar (yalnız yamada). */
+  oyna?: { ad: string; x: number; css: string }
 }
 
 const kac = svgYazi
@@ -348,7 +355,11 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
   }
   for (const e of L.esyalar) {
     const ead = e.ad === 'bolme' ? 'bolme' + on : e.ad
-    const v = koy(ead, ESYA_YAP[ead] ?? (() => ZEMIN[e.ad]!), e.x, e.y - e.h, e.y)
+    const yap = ESYA_YAP[ead] ?? (() => ZEMIN[e.ad]!)
+    const oy = g.canli?.oyna
+    const oynar = oy !== undefined && oy.ad === e.ad && oy.x === e.x
+    const v = oynar ? tanim(ead, yap) : koy(ead, yap, e.x, e.y - e.h, e.y)
+    if (oynar) ekle(e.y, `<g style="${oy.css}"><use href="#${v.id}" x="${e.x}" y="${e.y - e.h}"/></g>`)
     if (['devetabani', 'pasakilici', 'fikus', 'lambader', 'armut', 'supurge'].includes(e.ad)) golgeKoy(e.x + Math.round(v.w * 0.3), e.y - 3, Math.round(v.w * 0.6), 4)
     else golgeKoy(e.x + 1, e.y - 4, v.w + 1, 6)
     if (e.ad === 'lambader') havuz(e.x + 7, e.y)
@@ -366,12 +377,12 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
     const cl = m === 'claude'
     const yeri = (q: Poz) => y - (koltuk ? 28 : cl && q !== 'sevin' ? 32 : 29)
     const M = MASKOTLAR[m]
-    const ciz = (q: Poz): string => {
+    const ciz = (q: Poz, sapkali = true): string => {
       const fy = yeri(q)
       let ic = figur(m, q, fx, fy)
-      if (sapka) {
+      if (sapka && sapkali) {
         const kay = q === 'sevin' ? (cl ? -5 : -3) : q === 'yaz1' || q === 'yaz2' ? (cl ? 0 : 1) : q === 'uyu' ? 3 : 0
-        const s = SAPKA[sapka]!
+        const s = SAPKA[sapka] ?? SUS[sapka]!
         ic += `<use href="#${tanim('s' + sapka, () => s, sapkaRenk).id}" x="${x - Math.floor(s.w / 2)}" y="${fy + M.tepe + kay - s.h + (sapka === 'kulaklik' ? 9 : 1)}"/>`
       }
       return ic
@@ -389,8 +400,9 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
     for (const q of ozel as readonly Ozel[]) {
       if (q.t1 <= now) continue
       const poz = q.ayna && M.yazili ? 'dur' : q.a
-      const tek = (v: Poz) => (q.ayna && poz === q.a ? `<g transform="translate(${2 * x} 0) scale(-1 1)">${figur(m, v, fx, yeri(v))}</g>` : ciz(v))
-      ic = gizle(ic, q.t0, q.t1) + gorun(q.b ? `<g class="s${no % 2}"><g>${tek(poz)}</g><g>${tek(q.b)}</g></g>` : tek(poz), q.t0, q.t1)
+      const tek = (v: Poz) => (q.ayna && poz === q.a ? `<g transform="translate(${2 * x} 0) scale(-1 1)">${figur(m, v, fx, yeri(v))}</g>` : ciz(v, !q.sapkasiz))
+      const govde = q.b ? `<g class="s${no % 2}"><g>${tek(poz)}</g><g>${tek(q.b)}</g></g>` : tek(poz)
+      ic = gizle(ic, q.t0, q.t1) + gorun(q.css ? `<g style="${q.css}">${govde}</g>` : govde, q.t0, q.t1)
       rozetsiz = [Math.min(rozetsiz?.[0] ?? q.t0, q.t0), Math.max(rozetsiz?.[1] ?? 0, q.t1)]
       if (q.rozet) { const v = tanim('b' + q.rozet, () => BALON[q.rozet!]); ust.push(gorun(`<use href="#${v.id}" x="${fx + (q.ayna ? -2 : 25)}" y="${yeri('dur') + (cl ? 4 : -1)}"/>`, q.t0, q.t1)) }
     }
@@ -445,7 +457,7 @@ kkkkkkk`), b.x + 3, b.y + 1, b.y + MASA_UST + on + 2.2)
       takimla('p', q.x, q.y, taban, () => {
         const pd = g.patron.durum
         koy('pk', patronKoltugu, cx - 22, q.y - 28, q.y - 0.2)
-        kisiCiz(g.patron.maskot, pd === 'bos' ? 'kahve' : pozOf(pd, 'kod', 0), pd, cx, q.y, { sapka: 'tac', no: 0, kutla: true, hal: g.patron.hal, ozel: C?.ozel?.get('boss') ?? selam, ...(pd === 'bos' ? { arac: 'okuma' as const } : {}) })
+        kisiCiz(g.patron.maskot, pd === 'bos' ? 'kahve' : pozOf(pd, 'kod', 0), pd, cx, q.y, { sapka: pd === 'bos' && g.saat.h < 6 ? 'takke' : 'tac', no: 0, kutla: true, hal: g.patron.hal, ozel: C?.ozel?.get('boss') ?? selam, ...(pd === 'bos' ? { arac: 'okuma' as const } : {}) })
         koy(`pm${q.w},${on}`, () => masa(q.w, on, 'patron'), q.x, q.y, taban)
         koy('akod', () => ARAC.kod!, cx - 9, q.y - 2, taban + 0.1)
         koy('lamba', () => UFAK.lamba!, q.x + 3, q.y - 4, taban + 0.1)
@@ -498,9 +510,12 @@ kkkkkkk`), b.x + 3, b.y + 1, b.y + MASA_UST + on + 2.2)
         const yer = Math.floor((q.w - 19) / 2)
         const kc = (u: Izgara) => q.y + 8 - u.h + (u.h < 7 ? -1 : 0)
         if (yer >= 10 && ayrinti > 1 && p.kidem !== 0) {
-          koy(Y[i0]!, () => sol, q.x + 2 + (yer > 20 ? 6 : 0), kc(sol), taban + 0.1)
+          if (p.ordek) koy('ordek2', () => ORDEK, q.x + 2 + (yer > 20 ? 4 : 0), kc(ORDEK), taban + 0.1)
+          else koy(Y[i0]!, () => sol, q.x + 2 + (yer > 20 ? 6 : 0), kc(sol), taban + 0.1)
+          if (p.fincan) { const u = FINCAN(p.fincan); koy('fn' + p.fincan, () => u, q.x + q.w - 13 - (yer > 20 ? 4 : 0), q.y + 7 - u.h, taban + 0.1) } else
           if (sag !== sol && p.kidem === undefined) koy(Y[i1]!, () => sag, q.x + q.w - 2 - sag.w - (yer > 20 ? 6 : 0), kc(sag), taban + 0.1)
-          if (yer > 26 && p.kidem === undefined) { const i2 = (i0 + 2) % 4; const u = UFAK[Y[i2]!]!; if (u !== sol && u !== sag) koy(Y[i2]!, () => u, q.x + 20, kc(u), taban + 0.1) }
+          // üst üste takılana lastik ördek, uzun çalışana biriken fincanlar
+          if (yer > 26 && p.kidem === undefined && !p.ordek && !p.fincan) { const i2 = (i0 + 2) % 4; const u = UFAK[Y[i2]!]!; if (u !== sol && u !== sag) koy(Y[i2]!, () => u, q.x + 20, kc(u), taban + 0.1) }
         }
       } else {
         if (q.sira % 2) koy('kapali', () => izgara(`
@@ -558,7 +573,7 @@ kSSSSSSSSSSSSSk
     const ic = `<use href="#${v.id}" x="${ky.x}" y="${ky.y - ky.h}"/>`
     parca.push({ z: ky.uyur ? L.kanepeler[0]!.y + 9 + on + 0.1 : ky.y, s: gezi ? gizle(ic, gezi.at, gezi.at + gezi.sure) : ic })
   }
-  if (C && ayrinti > 0) canliCiz({ L, now, tanim, gorun, duvar: q => duvar.push(q), parca: (z, q) => parca.push({ z, s: q }), ust: q => ust.push(q) }, C.olaylar ?? [], !!C.kar)
+  if (C && ayrinti > 0) canliCiz({ L, now, tanim, gorun, duvar: q => duvar.push(q), parca: (z, q) => parca.push({ z, s: q }), ust: q => ust.push(q) }, C.olaylar ?? [], C.gun, C.anlar)
 
   // ---------------------------------------------------------------- yan ve alt duvarlar
   const kenar = `<path fill="${O.duvarUst}" d="M0 0h${KENAR - 1}v${h}h-${KENAR - 1}zM${w - KENAR + 1} 0h${KENAR - 1}v${h}h-${KENAR - 1}zM0 ${h - 4}h${w}v4h-${w}z"/><path fill="${O.cizgi}" d="M${KENAR - 1} 3h1v${h - 7}h-1zM${w - KENAR} 3h1v${h - 7}h-1zM${KENAR - 1} ${h - 5}h${w - 2 * KENAR + 2}v1h-${w - 2 * KENAR + 2}z"/>`

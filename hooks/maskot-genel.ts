@@ -2,7 +2,7 @@
 import { bas, nokta, oku, satirlar } from './piksel'
 import type { Izgara } from './piksel'
 import { ESYA, ROBOT_MASKOT, YILDIZ_MASKOT, goz } from './maskot-ortak'
-import type { Maskot, MaskotAdi } from './maskot-ortak'
+import type { KadroOzeli, Maskot, MaskotAdi } from './maskot-ortak'
 import { DUNYA, hacim, icine, pozlu, tablo, yanak } from './maskot-dunya'
 
 const koy = (g: Izgara, x: number, y: number, s: Izgara) => bas(g, x - 1, y - 1, s)
@@ -153,3 +153,18 @@ export type { MaskotAdi } from './maskot-ortak'
 export const MASKOTLAR: Record<MaskotAdi, Maskot> = { claude: TILKI_MASKOT, codex: PENGUEN_MASKOT, yildiz: YILDIZ_MASKOT, robot: { ...ROBOT_MASKOT, ad: 'Robot' }, gezegen: KESE_MASKOT, ...DUNYA }
 /** Kadroya özel adlar: `gezegen` platformunun kişi adı ve kısaltması, Claude karakterinin adı. */
 export const OZEL_AD = { kisa: 'Diğer', uzun: 'Diğer', yaratik: 'tilki' }
+/** Karaktere bağlı söz ve hareket: tilki kuyruğunu kovalar, penguen paytak paytak sallanır, kese kâğıdı hışırdar. */
+export const KADRO_OZEL: KadroOzeli = {
+  soz: {
+    claude: { h: 'dans', s: ['Kuyruğumu yakalayacağım!', 'I’ll catch that tail!', 'Den Schwanz krieg ich!', '¡Ya casi pillo mi cola!', 'Je l’aurai, cette queue !'], k: ['Hop!', 'Yip!', 'Jip!', '¡Yip!', 'Yip !'] },
+    codex: { h: 'dans', s: ['Paytak ama hızlı.', 'Waddle, but fast.', 'Watschelnd, aber flott.', 'Patoso, pero veloz.', 'Je me dandine, mais vite.'], k: ['Vak!', 'Honk!', 'Watschel!', '¡Cuac!', 'Coin !'] },
+    harici: { h: 'omuz', s: ['Hışır hışır… kim ki bu?', 'Rustle, rustle… who, me?', 'Raschel, raschel… wer, ich?', 'Cras, cras… ¿quién, yo?', 'Frou-frou… qui, moi ?'], k: ['Hışır!', 'Rustle!', 'Raschel!', '¡Cras!', 'Frou !'] },
+    diger: { h: 'selam', s: ['Ben yeniyim, tanışalım.', 'I’m new here, hi!', 'Bin neu hier, hallo!', 'Soy nuevo, ¡hola!', 'Je débarque, salut !'], k: ['Merhaba', 'Hello', 'Hallo', 'Hola', 'Coucou'] },
+  },
+  hareket: {
+    claude: { diz: ['yan1', 'arka1', 'yan2', 'on1'], ms: 200, css: 'yan' },
+    codex: { diz: ['on1', 'on2'], ms: 300, css: 'salin' },
+    harici: { diz: ['dur', 'kirp'], ms: 250, css: 'salin' },
+    diger: { diz: ['el1', 'el2'], ms: 300, css: 'salin' },
+  },
+}

@@ -5,9 +5,11 @@ import type { OdaPlan } from './oda-plan'
 import { type Izgara, izgara } from './piksel'
 import type { Poz } from './maskot-ortak'
 import type { Bakisma, Olay } from './olay'
+import type { An } from './anlar'
+import { type Gun, anCiz, basketCiz, caliCiz, gunCiz } from './an-ciz'
 
 /** Oturanın bir süreliğine aldığı hâl. */
-export type Ozel = { t0: number; t1: number; a: Poz; b?: Poz; ayna?: boolean; rozet?: 'uyku' | 'dusunuyor' }
+export type Ozel = { t0: number; t1: number; a: Poz; b?: Poz; ayna?: boolean; rozet?: 'uyku' | 'dusunuyor'; /** Bütün gövdenin hareketi (dokunma yamasında). */ css?: string; /** Şapkası başında değil. */ sapkasiz?: true }
 
 export const HAYVAN: Readonly<Record<string, Izgara>> = {
   kedi1: izgara(`
@@ -105,7 +107,8 @@ export const kediGezisi = (l: readonly Olay[], L: OdaPlan, now: number): Olay | 
 }
 
 /** Duvar ve pencere olayları, yerde gezenler, uçuşan kâğıt. */
-export function canliCiz(o: CanliArac, l: readonly Olay[], kar: boolean): void {
+export function canliCiz(o: CanliArac, l: readonly Olay[], gun?: Gun, anlar: readonly An[] = []): void {
+  const kar = gun === 'yilbasi'
   const { L, now, tanim, gorun } = o
   const pencereler = L.duvar.filter(q => q.tur === 'pencere')
   const camH = L.nesneH - 13
@@ -127,6 +130,8 @@ export function canliCiz(o: CanliArac, l: readonly Olay[], kar: boolean): void {
     }
     o.duvar(`<path d="${ip}" fill="none" stroke="#2E5A44"/><g class="s0"><g>${tek}</g><g>${cift}</g></g>`)
   }
+  if (gun && !kar) gunCiz(o, gun)
+  anCiz(o, anlar, gecis)
   for (const e of l) {
     if (now >= e.at + e.sure) continue
     const at = e.at
@@ -169,7 +174,9 @@ export function canliCiz(o: CanliArac, l: readonly Olay[], kar: boolean): void {
       o.parca(yy, gecis(g, y.x + 8, yy, x1, yy, at, 9500, now) + gecis(gs, x1, yy, y.x + 8, yy, at + 14_500, 9500, now))
       const s = tanim('kediOtur', () => ZEMIN.kediOtur!)
       o.parca(yy, gorun(use(s.id, x1 - 6, yy - 14), at + 9500, at + 14_500))
-    } else if (e.ad === 'supurge') {
+    } else if (e.ad === 'basket') basketCiz(o, at, gecis)
+    else if (e.ad === 'cali') caliCiz(o, at, e.sure, gecis)
+    else if (e.ad === 'supurge') {
       const r = tanim('supurge', () => ZEMIN.supurge!)
       const y = t0.y + on + 9
       const x1 = L.w - 26
@@ -193,6 +200,8 @@ export function ozelHaller(l: readonly Olay[], bakis: readonly Bakisma[], alkis:
   const out = new Map<string, Ozel[]>()
   const ekle = (id: string | undefined, o: Ozel) => { if (id !== undefined && o.t1 > now) out.set(id, [...(out.get(id) ?? []), o]) }
   for (const e of l) {
+    // sandalyede döner: gittikçe yavaşlar
+    if (e.ad === 'donus') { let t = e.at; for (const [i, sure] of [120, 120, 140, 140, 180, 200, 260, 300, 400, 500, 640].entries()) { ekle(e.kim, { t0: t, t1: t + sure, a: (['yan1', 'arka1', 'yan2', 'dur'] as const)[i % 4]! }); t += sure } ekle(e.kim, { t0: t, t1: e.at + e.sure, a: 'takil' }) }
     if (e.ad === 'esneme') ekle(e.kim, { t0: e.at, t1: e.at + e.sure, a: 'kirp', b: 'dur', rozet: 'uyku' })
     if (e.ad === 'sohbet') {
       // sırayla konuşurlar

@@ -173,7 +173,7 @@ export type Worker = {
 }
 
 /** Son araçların izi: yalnız türetilmiş işaretler; ham komut/yol/metin ASLA */
-export type ActMark = { t: number; id?: string; f?: 1; d?: 1; s?: 'audit' | 'security' | 'refactor' | 'debug' | 'ok' | 'done' }
+export type ActMark = { t: number; id?: string; f?: 1; d?: 1; s?: 'audit' | 'security' | 'refactor' | 'debug' | 'ok' | 'done' | 'yayin' }
 
 /** Bir işçinin etkinlik durumu (manifest adları). */
 export type ActState = {
@@ -306,6 +306,11 @@ export type TepkiDurumu = {
   hizlan?: { at: number; nasil: 'gidiyor' | 'gitti' | 'kutuda' | 'olmadi' }
 }
 
+/** `/ofis demo`: how many made-up agents, since when. */
+export type GosteriDurumu = { n: number; bas: number }
+/** The surprises found (numbers), and the one found last with its moment. */
+export type Defter = { bulunan: string[]; yeni?: { ad: string; at: number } }
+
 declare module 'claude-code' {
   interface PluginState {
     'piksel-ofis': {
@@ -318,6 +323,8 @@ declare module 'claude-code' {
       frame: Shaped<number>
       costs: Shaped<Costs>
       tepki: Shaped<TepkiDurumu>
+      gosteri: Shaped<GosteriDurumu | null>
+      defter: Shaped<Defter>
     }
   }
 }

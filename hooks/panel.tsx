@@ -8,6 +8,8 @@ import { type Tercih, saveTercih } from './tercih'
 import { type Snap, keepSnap, paint, present, readSnap, shownSnap, yerlesimi } from './cizim'
 import { DILLER, DIL_ADI, type Lang, getLang, pct, setLang, t, tx, sec } from './dil'
 import { DURUM } from './durum'
+import { bul, defterResmi, defterYazisi, surprizOf } from './defter'
+import { gosteriKisisi, gosteriYazisi } from './gosteri'
 import { yuz } from './yuz'
 import { PRICE_DATE } from './fiyat'
 import { type HudInput, KATEGORI_RENGI, altYazisi, categoryName, claudeTag, limitForecast, ozetParcalari, useHudTheme } from './hud'
@@ -20,6 +22,8 @@ import { type Bolge, type Yama, bolgeler, yama } from './yama'
 
 const breakdownA = atom({ plugin: 'piksel-ofis', key: 'breakdown' } as const, DURUM.breakdown.ilk, DURUM.breakdown.sekil)
 const frameA = atom({ plugin: 'piksel-ofis', key: 'frame' } as const, DURUM.frame.ilk, DURUM.frame.sekil)
+const defterA = atom({ plugin: 'piksel-ofis', key: 'defter' } as const, DURUM.defter.ilk, DURUM.defter.sekil)
+const gosteriA = atom({ plugin: 'piksel-ofis', key: 'gosteri' } as const, DURUM.gosteri.ilk, DURUM.gosteri.sekil)
 const prefsA = atom({ plugin: 'piksel-ofis', key: 'prefs' } as const, DURUM.prefs.ilk, DURUM.prefs.sekil)
 const tepkiA = atom({ plugin: 'piksel-ofis', key: 'tepki' } as const, DURUM.tepki.ilk, DURUM.tepki.sekil)
 const themeA = atom({ plugin: 'piksel-ofis', key: 'theme' } as const, DURUM.theme.ilk, DURUM.theme.sekil)
@@ -171,6 +175,8 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
     />
   )
   const kaynak = acik ? await resourceLine($, now) : ''
+  const defter = await read($, defterA)
+  const defterCizimi = acik && Svg ? defterResmi(defter, tema === 'dark') : undefined
   const ayarlar = acik ? (
     <Box key="ayarlar" flexDirection="column" gap="xs">
       <Box flexDirection="row" gap="xs" flexWrap="wrap" alignItems="center">
@@ -193,6 +199,12 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
           <Text dimColor tabular>{`${tx('Boyut', 'Size')} ${pct(scaleOf(prefs) * 100)}`}</Text>
           <Button key="sizeUp" label="+" onPress={sakla(p => ({ olcek: stepScale(scaleOf(p), 1) }))} />
         </Box>
+      </Box>
+      <Box key="defter" flexDirection="column" gap="xs">
+        <Text dimColor size="footnote" tabular>
+          {defterYazisi(defter)}
+        </Text>
+        {Svg && defterCizimi ? <Svg source={defterCizimi.svg} alt={defterYazisi(defter)} width={defterCizimi.w} height={defterCizimi.h} /> : null}
       </Box>
       {kaynak ? (
         <Text dimColor size="footnote">
@@ -225,7 +237,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
   )
 
   /** Ajanın konuşmasını ana ekranda açar; dış ajanın açılacak konuşması yoktur. */
-  const acilir = (w: Worker): boolean => w.kind !== 'external' && !w.via
+  const acilir = (w: Worker): boolean => w.kind !== 'external' && !w.via && !gosteriKisisi(w)
   const ac = (w: Worker) => () => void Promise.resolve($.ui.view(w.id === 'boss' ? {} : { agentId: w.id })).catch(() => undefined)
 
   const kilit = kilitOf(workers, now)
@@ -259,6 +271,15 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
     </Box>
   ) : null
 
+  // gösteri sürerken her düzende ve sekmede yazar: uydurma ekip gerçek sanılmasın
+  const gosteri = live.gosteri ? (
+    <Box key="gosteri" flexDirection="row" gap="sm" alignItems="center" flexWrap="wrap">
+      <Text color={RENK[tema].bekleyen} weight="semibold">
+        {gosteriYazisi()}
+      </Text>
+      <Button key="gosteri-dur" label={sec('Gösteriyi bitir', 'End the demo', 'Vorführung beenden', 'Terminar la demostración', 'Arrêter la démo')} variant="secondary" onPress={() => void update($, gosteriA, () => null).then(() => paint($)).catch(() => undefined)} />
+    </Box>
+  ) : null
   const altYazi = altYazisi(live, now)
   const altSatir = altYazi ? (
     <Box key="alt">
@@ -523,6 +544,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
   if (!Svg) {
     return (
       <Box flexDirection="column" gap={1}>
+        {gosteri}
         {ozetSatiri}
         {cagri}
         {sekme === 'ofis' ? (
@@ -550,6 +572,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
       <Box flexDirection="column" gap="sm">
         {ustSatir}
         {ayarlar}
+        {gosteri}
         {await sayaclar()}
       </Box>
     )
@@ -579,10 +602,10 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
         if (b.x > sag) sira.push(<Svg key={`s${b.x}`} source={bosluk(b.x - sag, 1)} alt=" " width={b.x - sag} height={1} />)
         sag = b.x + b.w
         const son = suren?.hedef === b.hedef ? suren : undefined
-        const y = son ? (tepkide = yama(girdi, yer, b, son, now)) : undefined
+        const y = son ? (tepkide = yama(girdi, yer, b, son, now, defter.yeni?.at === son.at)) : undefined
         const ad = kirbacta ? sec(`Kırbaçla: ${b.ad}`, `Crack the whip: ${b.ad}`, `Peitsche: ${b.ad}`, `Látigo: ${b.ad}`, `Fouet : ${b.ad}`) : sec(`Dokun: ${b.ad}`, `Poke: ${b.ad}`, `Anstupsen: ${b.ad}`, `Tocar: ${b.ad}`, `Toucher : ${b.ad}`)
         sira.push(
-          <Button key={`dokun-${b.hedef}-${b.x}`} plain label={y ? `${b.ad}: ${y.soz}` : ad} onPress={() => void dokunus($, b.hedef, b.kisi !== undefined && kirbacta ? 'kirbac' : b.kisi === undefined ? 'esya' : 'soz', b.adet).catch(() => undefined)}>
+          <Button key={`dokun-${b.hedef}-${b.x}`} plain label={y ? `${b.ad}: ${y.soz}` : ad} onPress={() => void dokunus($, b.hedef, b.kisi !== undefined && kirbacta ? 'kirbac' : b.kisi === undefined ? 'esya' : 'soz', b.adet, d => void bul($, surprizOf(d, b.ruh), d.at)).catch(() => undefined)}>
             <Svg source={bosluk(b.w, b.h)} alt={y ? y.soz : ad} width={b.w} height={b.h} />
           </Button>,
         )
@@ -616,7 +639,8 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
     </Box>
   )
   const kalanSn = hizKalan(tepki, now)
-  const calisan = live.turn.active || ozet.calisan > 0
+  // gösteride çalışan uydurmadır: sohbete söylenecek bir şey yok
+  const calisan = !live.gosteri && (live.turn.active || ozet.calisan > 0)
   const hizNotu = tepki.hizlan && kalanSn > 0 ? hizDurumu(tepki.hizlan.nasil) : ''
   const araclar = (
     <Box key="araclar" flexDirection="row" gap="xs" alignItems="center" flexWrap="wrap">
@@ -639,6 +663,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
         <Box flexDirection="column" gap="sm" width={SUTUN} flexShrink={0}>
           {ustSatir}
           {ayarlar}
+          {gosteri}
           {ozetSatiri}
           {cagri}
           {araclar}
@@ -655,6 +680,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
     <Box flexDirection="column" gap="sm">
       {ustSatir}
       {ayarlar}
+      {gosteri}
       {o.duzen === 'dar' ? ozetSatiri : null}
       {cagri}
       {sahne}

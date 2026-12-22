@@ -1,4 +1,4 @@
-import type { Breakdown, Costs, Turn, UiPrefs, Usage, Worker, TepkiDurumu } from '../types'
+import type { Breakdown, Costs, Defter, GosteriDurumu, TepkiDurumu, Turn, UiPrefs, Usage, Worker } from '../types'
 
 // Ofisin durumu: motorun `$.state`'inde duran değerler (atomlar). `algilama.ts` yazar, `cizim.ts` ve `register.tsx` okur.
 
@@ -23,6 +23,10 @@ export const DURUM = {
   theme: { ilk: 'dark' as 'dark' | 'light', sekil: { shape: 'theme-1' } },
   costs: { ilk: { at: 0, chat: {}, today: {}, week: {}, month: {}, estimated: false, unknown: 0, weekStart: 0 } as Costs, sekil: { shape: 'costs-1' } },
   tepki: { ilk: {} as TepkiDurumu, sekil: { shape: 'tepki-1' } },
+  // the demo asked for with `/ofis demo`: only drawn, never mixed into the workers above
+  gosteri: { ilk: null as GosteriDurumu | null, sekil: { shape: 'gosteri-1' } },
+  // the surprises found so far (their numbers only); the lasting copy is in the plugin's own store
+  defter: { ilk: { bulunan: [] } as Defter, sekil: { shape: 'defter-1' } },
 }
 
 // the last news (someone waits for you, is stuck, came or went): the drawing hurries for it

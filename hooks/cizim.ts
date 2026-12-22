@@ -4,10 +4,14 @@ import type { EngineInterface } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { Costs, Turn, Usage, Worker } from '../types'
 import { getLang, setLang } from './dil'
-import { bakismalar, dilimOf, olaylar, yilbasi } from './olay'
+import { bakismalar, dilimOf, olaylar } from './olay'
+import { type An, type AnBellek, anlariIsle } from './anlar'
+import { gunOf } from './an-ciz'
+import { bul } from './defter'
 import { DURUM, newsTime } from './durum'
+import { type Gosteri, gosteriEkibi, gosteriTuru, gosteriYazisi, surenGosteri } from './gosteri'
 import { type HamSahne, type Hud, altYazisi, hamSahne, hudSvg, useHudTheme } from './hud'
-import { kilitli, listeImzasi, sadeAdlar } from './kisi'
+import { durumOf, kilitli, listeImzasi, sadeAdlar } from './kisi'
 import { istanbul, yerel } from './logic'
 import { masaIsi } from './masa'
 import { UFUK_MS } from './oda-ciz'
@@ -17,6 +21,7 @@ import { GERI_MS, type OdaBellek, gezdir, ilerlet, komsular, sonVaris, yoldaMi }
 
 const costsA = atom({ plugin: 'piksel-ofis', key: 'costs' } as const, DURUM.costs.ilk, DURUM.costs.sekil)
 const frameA = atom({ plugin: 'piksel-ofis', key: 'frame' } as const, DURUM.frame.ilk, DURUM.frame.sekil)
+const gosteriA = atom({ plugin: 'piksel-ofis', key: 'gosteri' } as const, DURUM.gosteri.ilk, DURUM.gosteri.sekil)
 const prefsA = atom({ plugin: 'piksel-ofis', key: 'prefs' } as const, DURUM.prefs.ilk, DURUM.prefs.sekil)
 const turnA = atom({ plugin: 'piksel-ofis', key: 'turn' } as const, DURUM.turn.ilk, DURUM.turn.sekil)
 const usageA = atom({ plugin: 'piksel-ofis', key: 'usage' } as const, DURUM.usage.ilk, DURUM.usage.sekil)
@@ -33,7 +38,8 @@ const CHECK_MS = 15_000
 const SAKIN_DILIM = 5 * 60_000
 const DK = 60_000
 
-export type Snap = { workers: Worker[]; usage: Usage; turn: Turn; costs: Costs }
+/** `gosteri` varsa ekip ve tur uydurmadır (yalnız çizimde); kullanım ve maliyet hep gerçektir. */
+export type Snap = { workers: Worker[]; usage: Usage; turn: Turn; costs: Costs; gosteri?: Gosteri }
 export type Boy = { width: number; fill: number; theme: 'dark' | 'light'; motion: boolean }
 type Size = Boy & { key: string }
 
@@ -50,7 +56,7 @@ const DURDU_MS = 3000
 let kapandi = false
 /** Bellekteki odanın sohbeti: her sohbetin patronu kendi anında gelir. */
 let sohbet: number | undefined
-const sohbetOf = (s: Snap): number | undefined => s.workers.find(w => w.id === 'boss')?.joinedAt
+const sohbetOf = (s: Snap): number | undefined => (s.gosteri ? -s.gosteri.bas : undefined) ?? s.workers.find(w => w.id === 'boss')?.joinedAt
 const boyda = (b: Boy): Size => ({ width: b.width, fill: b.fill, theme: b.theme, motion: b.motion, key: `${b.width}x${b.fill}:${b.theme}:${b.motion}:${getLang()}` })
 /** kim hangi masada, kim yolda */
 let bellek: OdaBellek | undefined
@@ -79,11 +85,12 @@ function odaOf(s: Snap, at: Size, now: number): { ham: HamSahne; key: string; b:
     masalar.clear()
     bitirenler.clear()
   }
+  an = anlariIsle(an, s, sohbet, now)
   const b = ilerlet(bellek, oda, gelenler, now, at.motion, kapandi)
   kapandi = false
   // kalıcı resmin anahtarı: herkes yerinde, yolda kimse yok; yürüyüşün bitmesi bunu değiştirmez
   const dilim = !at.motion ? '' : issiz(s) ? `s${Math.floor(now / SAKIN_DILIM)}` : dilimOf(now)
-  const key = JSON.stringify([dilim, { ...oda, kutla: undefined }, gelenler.map(p => ({ ...p, yeni: undefined })), b.yapi, [...b.kisi].map(([id, y]) => `${id}${y.tur}${y.no}`)])
+  const key = JSON.stringify([dilim, at.motion ? an.suren.map(a => a.ad + a.at) : '', { ...oda, kutla: undefined }, gelenler.map(p => ({ ...p, yeni: undefined })), b.yapi, [...b.kisi].map(([id, y]) => `${id}${y.tur}${y.no}`)])
 
   return { ham, key, b }
 }
@@ -102,10 +109,12 @@ export const KURULUM_MS = 900
 let yerlesim: OdaBellek | undefined
 export const yerlesimi = (): OdaBellek | undefined => yerlesim
 
+/** İşten doğan anların belleği: iki kare arasındaki fark buradan görülür. */
+let an: AnBellek | undefined
 /** Az önce bitirenler: masa komşuları alkışlar (bir kez). */
 const bitirenler = new Set<string>()
 /** Bu dilimin olayları, bakışmaları ve alkışları; kahveye giden gerçekten yürür. */
-function kucukAnlar(s: Snap, now: number, b: OdaBellek): { b: OdaBellek; canli: Pick<Parameters<typeof hudSvg>[0], 'olaylar' | 'ozel' | 'kar'> } {
+function kucukAnlar(s: Snap, now: number, b: OdaBellek): { b: OdaBellek; canli: Pick<Parameters<typeof hudSvg>[0], 'olaylar' | 'ozel' | 'gun' | 'anlar'> } {
   const k = komsular(b, now)
   const saat = istanbul(now)
   const l = olaylar(s.workers, id => b.kisi.has(id) && !yoldaMi(b, id, now), k, now, saat)
@@ -117,11 +126,17 @@ function kucukAnlar(s: Snap, now: number, b: OdaBellek): { b: OdaBellek; canli: 
     bitirenler.add(w.id)
     if (now - w.since < 8000) for (const [x, y] of k) if (x === w.id || y === w.id) alkis.set(x === w.id ? y : x, now + 400)
   }
+  // plan bitti, ekip kalabalıklaştı: yerinde çalışan herkes sevinir
+  const suren: readonly An[] = an?.suren ?? []
+  for (const a of suren) if (a.ad === 'plan' || a.ad === 'kalabalik') for (const w of s.workers) if (!alkis.has(w.id) && durumOf(w, now) === 'calisiyor') alkis.set(w.id, a.at)
   for (const id of bitirenler) if (!s.workers.some(w => w.id === id)) bitirenler.delete(id)
-  const t = yerel(now)
+  const t = istanbulGun(now)
 
-  return { b, canli: { olaylar: l, ozel: ozelHaller(l, bakismalar(k, l, now), alkis, now), kar: yilbasi(t.getUTCMonth() + 1, t.getUTCDate()) } }
+  return { b, canli: { olaylar: l, ozel: ozelHaller(l, bakismalar(k, l, now), alkis, now), gun: gunOf(t, getLang()), anlar: suren } }
 }
+
+/** Bugün: ay, gün, haftanın günü (1 pazartesi) ve saat. */
+const istanbulGun = (now: number) => { const t = yerel(now); return { ay: t.getUTCMonth() + 1, gun: t.getUTCDate(), hafta: t.getUTCDay() || 7, h: istanbul(now).h } }
 
 /** Oynayan resim: yeri değişen yürür. */
 function drawLive(s: Snap, at: Size, now: number, o: { ham: HamSahne; b: OdaBellek }): { hud: Hud; bitis?: number } {
@@ -138,17 +153,24 @@ function drawLive(s: Snap, at: Size, now: number, o: { ham: HamSahne; b: OdaBell
   const kutla = o.ham.kutla === undefined ? 0 : o.ham.kutla + KUTLAMA_MS
   // resim yalnız ufka kadarını taşır: sırası daha sonra gelenler için yenilenir
   const varis = at.motion ? Math.min(sonVaris(b, now) ?? 0, now + UFUK_MS - UYANMA_MS) : 0
-  const bitis = Math.max(0, varis, at.motion ? kutla : 0, kurulan.size > 0 ? now + KURULUM_MS : 0)
+  const anBiter = at.motion && l ? Math.max(0, ...(l.canli.anlar ?? []).map(a => a.at + a.sure)) : 0
+  const bitis = Math.max(0, anBiter, varis, at.motion ? kutla : 0, kurulan.size > 0 ? now + KURULUM_MS : 0)
   kareler++
 
-  return { hud: hudSvg({ workers: s.workers, usage: s.usage, turn: s.turn, now, motion: at.motion, width: at.width, fill: at.fill, bellek: b, kurulan, ...l?.canli }, o.ham), bitis: bitis > 0 ? bitis : undefined }
+  const hud = hudSvg({ workers: s.workers, usage: s.usage, turn: s.turn, now, motion: at.motion, width: at.width, fill: at.fill, bellek: b, kurulan, ...l?.canli }, o.ham)
+
+  return { hud: s.gosteri ? { ...hud, alt: `${gosteriYazisi()}. ${hud.alt}` } : hud, bitis: bitis > 0 ? bitis : undefined }
 }
 
 /** Panelin resim dışındaki bütün sözleri; dakikalar tam dakikada ilerler. */
-const sozler = (s: Snap, now: number): string => `${altYazisi(s, now)}\n${listeImzasi(s.workers, Math.floor(now / DK) * DK)}`
+const sozler = (s: Snap, now: number): string => `${s.gosteri ? 'g' : ''}${altYazisi(s, now)}\n${listeImzasi(s.workers, Math.floor(now / DK) * DK)}`
 
 export async function readSnap($: $): Promise<Snap> {
-  const [workers, usage, turn, costs, now] = await Promise.all([read($, workersA), read($, usageA), read($, turnA), read($, costsA), $.clock.now()])
+  const [workers, usage, turn, costs, demo, now] = await Promise.all([read($, workersA), read($, usageA), read($, turnA), read($, costsA), read($, gosteriA), $.clock.now()])
+  const gosteri = surenGosteri(demo, workers, now)
+  if (gosteri) return { workers: sadeAdlar(gosteriEkibi(gosteri, workers.find(w => w.id === 'boss'), now)), usage, turn: gosteriTuru(gosteri, now), costs, gosteri }
+  // süresi doldu ya da gerçek iş başladı: gösteri bir daha dönmez
+  if (demo) void update($, gosteriA, g => (g?.bas === demo.bas ? null : g)).catch(() => undefined)
 
   return { workers: sadeAdlar(kilitli(workers, now)), usage, turn, costs }
 }
@@ -193,6 +215,12 @@ export async function paint($: $): Promise<void> {
   } else frame = { key, liste, ...drawLive(snap, size, now, o), at: now, cizildi: now, size: size.key, sohbet }
   duyuru ??= now
   await update($, frameA, n => n + 1)
+  // dokunmadan görülenler: çizildiği an deftere geçer
+  if (size.motion) {
+    if (gunOf(istanbulGun(now), getLang())) void bul($, 'ozelgun', 0).catch(() => undefined)
+    const s = istanbul(now)
+    if (s.h === 0 && s.m < 10) void bul($, 'ufo', 0).catch(() => undefined)
+  }
 }
 
 /** Son karenin çizildiği değerler (ilk kareden önce yok). */

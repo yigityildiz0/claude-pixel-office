@@ -4,7 +4,7 @@
 import type { Worker } from '../types'
 import { deneyen, durumOf } from './kisi'
 
-export type OlayAdi = 'kahve' | 'esneme' | 'sohbet' | 'kedi' | 'yagmur' | 'kus' | 'ucak' | 'supurge' | 'ufo'
+export type OlayAdi = 'kahve' | 'esneme' | 'sohbet' | 'kedi' | 'yagmur' | 'kus' | 'ucak' | 'supurge' | 'ufo' | 'basket' | 'cali' | 'donus'
 export type Olay = { ad: OlayAdi; at: number; sure: number; kim?: string; kim2?: string }
 /** Yan yana iki kişinin kısa bakışması; `sol` soldaki. */
 export type Bakisma = { at: number; sure: number; sol: string; sag: string }
@@ -13,7 +13,7 @@ export const DILIM_MS = 120_000
 const DAKIKA = 60_000
 const SECMELER: readonly OlayAdi[] = ['kahve', 'kedi', 'kus', 'sohbet', 'esneme', 'ucak', 'yagmur', 'supurge']
 const KISILI: ReadonlySet<OlayAdi> = new Set(['kahve', 'esneme', 'sohbet'])
-const SURE: Readonly<Record<OlayAdi, number>> = { kahve: 16_000, esneme: 5_000, sohbet: 12_000, kedi: 24_000, yagmur: 30_000, kus: 13_000, ucak: 5_000, supurge: 22_000, ufo: 20_000 }
+const SURE: Readonly<Record<OlayAdi, number>> = { kahve: 16_000, esneme: 5_000, sohbet: 12_000, kedi: 24_000, yagmur: 30_000, kus: 13_000, ucak: 5_000, supurge: 22_000, ufo: 20_000, basket: 9_000, cali: 11_000, donus: 4_200 }
 const karma = (n: number): number => {
   let x = Math.imul(n ^ (n >>> 15), 0x2c1b3c6d)
   x = Math.imul(x ^ (x >>> 12), 0x297a2d39)
@@ -35,6 +35,16 @@ export function olaylar(workers: readonly Worker[], yerinde: (id: string) => boo
   // gece yarısı ziyaretçisi
   if (saat.h === 0 && saat.m < 10) return [{ ad: 'ufo', at: d * DILIM_MS + 10_000, sure: SURE.ufo }]
   const out: Olay[] = []
+  // boş oda: patron oyalanır, uzun süre sessizse çalı topu geçer
+  const patron = workers.find(w => w.id === 'boss')
+  if (patron && workers.every(w => w.id === 'boss' || w.activity === 'leaving') && durumOf(patron, now) === 'bosta') {
+    const ortam = (['kedi', 'kus', 'yagmur', 'supurge'] as const)[karma(d * 7 + 1) % 4]!
+    const oyun = now - patron.since > 20 * DAKIKA && d % 3 === 0 ? 'cali' : d % 2 ? 'donus' : 'basket'
+    return [
+      { ad: ortam, at: d * DILIM_MS + 8000, sure: SURE[ortam] },
+      { ad: oyun, at: d * DILIM_MS + 50_000 + (karma(d * 4) % 12_000), sure: SURE[oyun], ...(oyun === 'donus' ? { kim: 'boss' } : {}) },
+    ]
+  }
   const odada = workers.filter(w => w.id !== 'boss' && w.activity !== 'leaving' && !w.stopped && yerinde(w.id))
   const bos = odada.filter(w => ['bosta', 'bitti'].includes(durumOf(w, now)))
   const is = new Set(odada.filter(w => durumOf(w, now) === 'calisiyor').map(w => w.id))

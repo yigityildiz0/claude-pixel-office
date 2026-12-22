@@ -2,7 +2,13 @@
 // Burada yalnız özgün karakterler (yıldız, gezegen, robot) ve ortak aksesuarlar durur.
 import { bas, boya, iz, izgara, kutu, nokta, satirlar } from './piksel'
 import type { Izgara, Renkler } from './piksel'
+import type { HareketAdi, TurAdi } from './turler'
 
+/** Art arda dokununca karakterin kendine özgü hareketi: pozlar sırayla döner, `css` bütün gövdeyi oynatır, `ek` yanına eklenir. */
+export type KisiHareketi = { diz: readonly Poz[]; ms: number; css?: 'yan' | 'hop' | 'tas' | 'salin'; ek?: 'su' | 'parilti' | 'alev' | 'kalp' }
+/** Kadronun kendi sözü (TR, EN, DE, ES, FR; uzun ve kısa) ve hareketi. */
+export type KadroSozu = { h: HareketAdi; s: readonly [string, string, string, string, string]; k: readonly [string, string, string, string, string] }
+export type KadroOzeli = { soz: Pick<Readonly<Record<TurAdi, KadroSozu>>, 'claude' | 'codex' | 'harici' | 'diger'>; hareket: Pick<Readonly<Record<TurAdi, KisiHareketi>>, 'claude' | 'codex' | 'harici' | 'diger'> }
 export const TUVAL = 36
 /** Ayak tabanının satırı ve figürün orta sütunu. */
 export const TABAN = 35

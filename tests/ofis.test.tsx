@@ -3642,7 +3642,8 @@ test('2.3: dar (~380 px) ve geniş panelde araç çubuğu sarar, sekmeler ve aya
     expect(en.some(l => /^Meters/.test(l))).toBe(true)
     expect(en.some(l => /Language: English/.test(l))).toBe(true)
     expect(en.join(' ')).not.toMatch(/Ofis|Ayarlar|Sayaçlar|Hareket|Boyut/)
-    const hud = await ui.find({ type: 'Svg' })
+    // 4.1: ayarlar açıkken önce defterin küçük resmi gelir; oda onun ardındaki resimdir
+    const hud = (await ui.findAll({ type: 'Svg' } as never)).find(q => String(q.props.source).includes('id="ze"'))
     expect(Number(hud?.props.width)).toBe(olcuOf(cols, DESK.props.scroll.bodyRows, 1).sahneEn)
     // 3.1: beş dil var; düğme sırayla gezer ve Türkçeye döner
     for (const dilAdi of [/^Sprache: Deutsch/, /^Idioma: Español/, /^Langue : Français/, /^Dil: Türkçe/]) {

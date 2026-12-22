@@ -10,7 +10,7 @@
       "name": "piksel-ofis",
       "source": "./",
       "description": "A live pixel-art office beside your Claude Code chat: one room seen from above where the main model, its subagents and outside Codex/Antigravity agents walk in, sit down and work, with who is stuck, who waits for you, and how much allowance is left.",
-      "version": "4.0.1"
+      "version": "4.1.0"
     }
   ]
 }

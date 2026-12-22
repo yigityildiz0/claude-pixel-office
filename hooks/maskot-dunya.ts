@@ -3,7 +3,7 @@
 import { bas, cizgi, iz, kutu, nokta, oku, satirlar } from './piksel'
 import type { Izgara } from './piksel'
 import { ESYA, goz, iskelet } from './maskot-ortak'
-import type { Ifade, Kafa, Maskot, Poz } from './maskot-ortak'
+import type { Ifade, Kafa, KisiHareketi, Maskot, Poz } from './maskot-ortak'
 
 /**
  * Siluetten hacim: 'b' hücreleri sol üstten ışık alır (açık, taban, koyu), öteki harfler olduğu gibi
@@ -409,3 +409,15 @@ export const LAMA_MASKOT: Maskot = {
 
 /** Yerel ve yayın takımının ikisine de aynen giren altı karakter. */
 export const DUNYA = { deepseek: BALINA_MASKOT, glm: GOLEM_MASKOT, qwen: BAYKUS_MASKOT, kimi: AY_MASKOT, grok: ASTRONOT_MASKOT, llama: LAMA_MASKOT } as const
+/** Her iki kadroda da aynı olan karakterlerin kendi hareketi. */
+export const DUNYA_HAREKET = {
+  // balina su püskürtür, golem taş kesilir, baykuş başını çevirir, ay hilale döner, astronot havalanır, lama kulak indirir
+  deepseek: { diz: ['sevin', 'dur'], ms: 400, ek: 'su' },
+  glm: { diz: ['dur'], ms: 3200, css: 'tas' },
+  qwen: { diz: ['dur', 'dusun', 'arka1', 'kirp'], ms: 400 },
+  kimi: { diz: ['uyu'], ms: 3200, ek: 'parilti' },
+  grok: { diz: ['sevin', 'el1'], ms: 400, css: 'hop', ek: 'alev' },
+  llama: { diz: ['takil', 'dur'], ms: 500, css: 'salin' },
+  // dört köşeli yıldız parlar
+  argon: { diz: ['sevin', 'dur'], ms: 400, css: 'hop', ek: 'parilti' },
+} as const satisfies Readonly<Record<string, KisiHareketi>>

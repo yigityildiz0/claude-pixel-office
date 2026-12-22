@@ -280,7 +280,10 @@ test('K4: on altı işin on altı ayrı masası var; aynı işte de kişiden ki�
 test('oda zamanla değişir: yeni gelenin masası önce boştur, üç dakikada kişisel eşyayla dolar', () => {
   const masasi = (gecen: number): string => ciz([patron(), kur({ id: 'a', duty: 'builder', joinedAt: N - gecen, since: N - Math.min(gecen, 1000) })], 700, 560).svg
   expect(new Set([30_000, 90_000, 200_000].map(masasi)).size).toBe(3)
-  expect(masasi(200_000)).toBe(masasi(3_600_000))
+  expect(masasi(200_000)).toBe(masasi(540_000))
+  // 4.1: uzun çalışanın yanında fincanlar birikir (10, 20, 40. dakika), sonra masa bir daha değişmez
+  expect(new Set([540_000, 660_000, 1_260_000, 2_460_000].map(masasi)).size).toBe(4)
+  expect(masasi(2_460_000)).toBe(masasi(36_000_000))
 })
 
 // ——— sözler ————————————————————————————————————————————————————

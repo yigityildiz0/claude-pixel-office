@@ -2,6 +2,27 @@
 
 All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
 
+## 4.1.0 (2026-12-22)
+
+### Added
+- **`/ofis demo [0-150]`** fills the room with a pretend team for three minutes, so you can see the office without running an agent. `/ofis demo stop` ends it. No model call, no figures touched; it steps aside when a real agent starts.
+- **Objects answer in their own way** when clicked, and clicking again takes it further. Every character has its own words and its own move.
+- **Moments from the work:** a red test turning green, a finished plan, a release, a new allowance, a compacted context, a crowded room. None while someone is waiting for you.
+- **A quiet room is not a still one:** more small events when nobody works.
+- **Surprises are counted.** Settings shows how many you have found, not what they are.
+
+### Changed
+- The plugin and command descriptions say plainly that this is a mod inside Claude Code, not a separate app.
+
+### Fixed
+- The empty front desk no longer says it is waiting for your approval.
+- In crowded rooms, clicking the head of some people did nothing.
+- Two objects of the same kind, one above the other, could answer for each other.
+
+### Known limits
+- Checked with 0 to 150 people in the test run and by looking at rendered pictures, not by eye in the live pane.
+- In a narrow pane the wall has no room for the clock.
+
 ## 4.0.1 (2026-12-22)
 
 The office is drawn again from the ground up. Versions between 2.5.3 and 4.0.1 were not published.

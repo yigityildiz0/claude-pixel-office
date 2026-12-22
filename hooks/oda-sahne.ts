@@ -136,6 +136,8 @@ function halOf(w: Worker, now: number, kilit: boolean, globalLoop: Dongu): { dur
 
   return durum === 'calisiyor' && (h === 'oku' || h === 'ara') ? { durum, hal: { h } } : { durum }
 }
+/** On dakikada ilk fincan, yirmide ikinci, kırkta üçüncü. */
+const fincanOf = (yas: number): { fincan?: 1 | 2 | 3 } => (yas >= 40 * 60_000 ? { fincan: 3 } : yas >= 20 * 60_000 ? { fincan: 2 } : yas >= 10 * 60_000 ? { fincan: 1 } : {})
 const gelen = (w: Worker, now: number, kilit: boolean, globalLoop: Dongu): OdaGelen => {
   const { durum, hal } = halOf(w, now, kilit, globalLoop)
   // saat geri alındıysa geliş anı ileride kalır: o kişi yeni sayılmaz
@@ -146,6 +148,8 @@ const gelen = (w: Worker, now: number, kilit: boolean, globalLoop: Dongu): OdaGe
     ...(w.stopped ? { ek: 'iptal' as const } : durum === 'takildi' && deneyen(w, now) ? { ek: 'deneyen' as const } : {}),
     ...(durum === 'bos' ? { bosta: true } : {}),
     ...(hal ? { hal } : {}),
+    ...(w.act?.loops?.some(l => l.id === 'hata-serisi' || l.id === 'sonsuz-dongu') ? { ordek: true as const } : {}),
+    ...(durum === 'calisiyor' || durum === 'dusunuyor' ? fincanOf(yas) : {}),
     ...(yas < YERLESME_MS ? { kidem: yas < YERLESME_MS / 3 ? (0 as const) : (1 as const) } : {}),
     ...(yas < ARRIVAL_WINDOW_MS ? { yeni: true } : {}),
   }

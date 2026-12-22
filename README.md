@@ -4,6 +4,9 @@
 
 **A Claude Code mod that shows the work of your chat as one live pixel-art office, seen from above.**
 
+> [!IMPORTANT]
+> **This is a mod for Claude Code, not a separate app.** It is a plugin that draws one pane beside your chat. There is no program to open, no window of its own, no server and no account. Its whole purpose is to show what your own chat is doing, so without Claude Code there is nothing to show.
+
 [![Latest release](https://img.shields.io/github/v/release/yigityildiz0/claude-pixel-office)](https://github.com/yigityildiz0/claude-pixel-office/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-D97757)](https://github.com/yigityildiz0/claude-pixel-office)
@@ -88,9 +91,14 @@ When the job changes, the new things arrive in a box.
 
 ## Playing with it
 
-- **Click** anyone in the room, or things standing in it, for a reaction. *Take the whip* turns the click into a crack. Both work in the desktop app, and nothing reaches the model.
+- **Click** anyone in the room, or things standing in it, for a reaction. Characters and objects each answer in their own way, and clicking again takes it further. *Take the whip* turns the click into a crack. Both work in the desktop app, and nothing reaches the model.
 - **Tell it to hurry** is the one button that talks to Claude: it sends *Move faster: skip any unnecessary step.* to the chat, at most once a minute. If you have a draft in the message box, the sentence waits there for you. It never turns on a paid fast mode.
-- Small things happen in the room now and then. Finding them is up to you.
+- **The room follows the work.** A red test turning green, a finished plan, a release, a new allowance: each has its own short moment. Nothing is celebrated while someone is waiting for you.
+- **Surprises.** Small things are hidden in the room. **Settings** shows how many you have found, not what they are.
+
+### See it full without spending a token
+
+`/ofis demo` fills the room with a pretend team for three minutes; `/ofis demo 40` picks the size (0 to 150) and `/ofis demo stop` ends it. It calls no model, touches no figures and steps aside as soon as a real agent starts. The pane says it is a demo the whole time.
 
 ## Tabs, settings and languages
 
@@ -103,7 +111,7 @@ When the job changes, the new things arrive in a box.
 
 ![The same office with no subagents, two agents and a hundred](docs/img/scale.png)
 
-The room is laid out for the number of people in it. A newcomer takes a free desk; when desks run out, the room grows. In very large crowds the desk labels are left out and the list keeps every name.
+The room is laid out for the number of people in it. A newcomer takes a free desk; when desks run out, the room grows. In very large crowds the desk labels are left out and the list keeps every name. Checked from 280 to 1100 px wide with 0 to 150 people: everyone has a place, and a frame is drawn in 10 ms or less in the test run.
 
 ## Night and a low allowance
 
@@ -162,7 +170,10 @@ To remove it: `/plugin uninstall piksel-ofis`. Its data stays in `~/.claude/plug
 
 | Question or problem | Answer |
 |---|---|
+| Is it an app I can run on its own? | No. It is a Claude Code mod and lives in Claude Code's own pane. You install it with `/plugin` and open it with `/ofis`. |
 | Does it spend tokens? | No. It calls no model and adds nothing to the prompt; the one exception is the sentence sent by *Tell it to hurry*. |
+| Can I see it without running agents? | Yes: `/ofis demo`. It still needs Claude Code, since the office is a mod inside it. |
+| Does it need a graphics card? | No. The room is a small drawing in Claude Code's own pane. |
 | Does it compact the chat? | No. Since 4.0 it only shows compaction; the setting lives in Claude Code and the usage band. |
 | Two context percentages? | The office divides by the model's window. If Claude Code's compaction window is smaller, Meters names both. |
 | Outside Windows? | It runs wherever Claude Code runs; the process check and system theme lookup are Windows only. |
@@ -230,6 +241,9 @@ The characters and props are original pixel art made for this project. Claude, C
 # Claude Code için Piksel Ofis
 
 **Sohbetindeki çalışmayı, yukarıdan görülen tek odalı canlı bir piksel ofis olarak gösteren Claude Code modu.**
+
+> [!IMPORTANT]
+> **Bu, Claude Code için bir moddur; ayrı bir uygulama değildir.** Sohbetinin yanına tek bir panel çizen bir eklentidir. Açılacak bir programı, kendi penceresi, sunucusu ya da hesabı yoktur. Bütün amacı senin sohbetinin ne yaptığını göstermektir; Claude Code olmadan gösterecek bir şeyi de olmaz.
 
 [English](#english) | **Türkçe**
 
@@ -302,9 +316,14 @@ Sırasıyla: kod, okuma, arama, sınama, komut, plan, inceleme, web, tasarım, g
 
 ## Eğlencesine
 
-- Odadaki birine ya da bir eşyaya **tıkla**, tepki verir. *Kırbacı al* dersen tıklama kırbaç olur. İkisi de masaüstü uygulamasında çalışır ve hiçbiri modele gitmez.
+- Odadaki birine ya da bir eşyaya **tıkla**, tepki verir. Her karakterin ve eşyanın karşılığı ayrıdır; yeniden tıklayınca iş büyür. *Kırbacı al* dersen tıklama kırbaç olur. İkisi de masaüstü uygulamasında çalışır ve hiçbiri modele gitmez.
 - **Daha hızlı ol de,** Claude'a seslenen tek düğmedir: sohbete *Daha hızlı ilerle: gereksiz adımı atla.* yazar, dakikada en çok bir kez. Mesaj kutusunda taslağın varsa cümle orada bekler. Ücretli hız kipini hiçbir zaman açmaz.
-- Odada arada küçük şeyler olur. Bulmak sana kalmış.
+- **Oda işi izler.** Kırmızı testin yeşile dönmesi, biten plan, çıkan sürüm, yenilenen hak: her birinin kısa bir anı vardır. Biri seni beklerken kutlama yapılmaz.
+- **Sürprizler.** Odada küçük şeyler saklıdır. **Ayarlar** kaçını bulduğunu gösterir, ne olduklarını söylemez.
+
+### Token harcamadan dolu hâlini gör
+
+`/ofis demo` odayı üç dakikalığına uydurma bir ekiple doldurur; `/ofis demo 40` kişi sayısını seçer (0-150), `/ofis demo dur` bitirir. Model çağırmaz, sayaçlara dokunmaz, gerçek bir ajan başlayınca hemen çekilir. Panel bu süre boyunca bunun gösteri olduğunu yazar.
 
 ## Sekmeler, ayarlar ve diller
 
@@ -317,7 +336,7 @@ Sırasıyla: kod, okuma, arama, sınama, komut, plan, inceleme, web, tasarım, g
 
 ![Aynı ofis: alt ajan yokken, iki ajanla ve yüz ajanla](docs/img/scale.png)
 
-Oda içindeki kişi sayısına göre kurulur. Yeni gelen boş bir masaya oturur; masa kalmazsa oda büyür. Çok kalabalıkta masalardaki yazılar kaldırılır, adların hepsi listede durur.
+Oda içindeki kişi sayısına göre kurulur. Yeni gelen boş bir masaya oturur; masa kalmazsa oda büyür. Çok kalabalıkta masalardaki yazılar kaldırılır, adların hepsi listede durur. 280-1100 piksel genişlikte 0-150 kişiyle denendi: herkesin yeri var ve bir kare sınama ortamında en çok 10 ms'de çiziliyor.
 
 ## Gece ve azalan hak
 
@@ -376,7 +395,10 @@ Kaldırmak için `/plugin uninstall piksel-ofis`. Verisi `~/.claude/plugins/data
 
 | Soru ya da sorun | Yanıt |
 |---|---|
+| Tek başına çalışan bir uygulama mı? | Hayır. Claude Code modudur ve Claude Code'un kendi panelinde yaşar. `/plugin` ile kurulur, `/ofis` ile açılır. |
 | Token harcar mı? | Hayır. Model çağırmaz, isteme bir şey eklemez; tek istisna *Daha hızlı ol de* düğmesinin gönderdiği cümledir. |
+| Ajan çalıştırmadan görebilir miyim? | Evet: `/ofis demo`. Yine de Claude Code gerekir, çünkü ofis onun içindeki bir moddur. |
+| Ekran kartı gerekir mi? | Hayır. Oda, Claude Code'un kendi panelinde küçük bir çizimdir. |
 | Sohbeti sıkıştırır mı? | Hayır. 4.0'dan beri yalnız gösterir; ayar Claude Code'da ve kullanım bandındadır. |
 | İki ayrı bağlam yüzdesi? | Ofis modelin penceresine böler. Claude Code'un sıkıştırma penceresi daha küçükse Sayaçlar ikisini de yazar. |
 | Windows dışında? | Claude Code'un çalıştığı her yerde çalışır; süreç denetimi ve sistem temasına bakış yalnız Windows'tadır. |

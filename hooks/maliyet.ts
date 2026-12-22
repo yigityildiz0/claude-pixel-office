@@ -1,29 +1,30 @@
 // Maliyet paneli: "API'den alsaydın" USD karşılığı (abonelikte ödenen ücret değildir): bu sohbet, bugün (bu
-// bilgisayardaki tüm Claude Code sohbetleri), bu hafta (haftalık limitin kendi yenilenmesinden; okunamazsa Pazar 10:00 Europe/Istanbul) ve bu ay.
+// bilgisayardaki tüm Claude Code sohbetleri), bu hafta (haftalık limitin kendi yenilenmesinden; okunamazsa bilgisayarın saatiyle Pazar 10:00) ve bu ay.
 // Token toplamlarını scripts/maliyet-tara.mjs verir (günlüklerin yalnız usage/model/id/zaman alanları); dolara çevirme
 // fiyat.ts'tedir. Kadran'ın hazır maliyet çıktısı (maliyet.json) varsa bugün ve ay için önce o kullanılır.
 import type { CostFigure, Costs } from '../types'
 import { costOf, priceOf, type Tokens } from './fiyat'
+import { yerel, yerelAn } from './logic'
 
-/** Europe/Istanbul is UTC+3 all year (no daylight saving since 2016). */
-export const IST_MS = 3 * 3_600_000
 const DAY_MS = 86_400_000
 
 export type Bounds = { day: number; week: number; month: number; weekEnd: number; dayKey: string; monthKey: string }
 
 /**
- * The start (UTC ms) of Istanbul's today, of this week and of this month. The week starts where the account's own
+ * The start (UTC ms) of this computer's today, of this week and of this month. The week starts where the account's own
  * weekly limit started (its `seven_day` reset less 7 days) when that reading is given; else the last Sunday 10:00.
  */
 export function boundsOf(now: number, weekResetsAt?: string): Bounds {
-  const ist = new Date(now + IST_MS)
+  const ist = yerel(now)
   const y = ist.getUTCFullYear()
   const mo = ist.getUTCMonth()
   const d = ist.getUTCDate()
-  const day = Date.UTC(y, mo, d) - IST_MS
-  const month = Date.UTC(y, mo, 1) - IST_MS
-  let week = day - ist.getUTCDay() * DAY_MS + 10 * 3_600_000
-  if (week > now) week -= 7 * DAY_MS
+  const day = yerelAn(Date.UTC(y, mo, d))
+  const month = yerelAn(Date.UTC(y, mo, 1))
+  // yerel gün sayılır: geçiş haftasında da Pazar 10:00'dır
+  const pazar = (n: number): number => yerelAn(Date.UTC(y, mo, d - ist.getUTCDay() - n, 10))
+  let week = pazar(0)
+  if (week > now) week = pazar(7)
   const reset = weekResetsAt ? Date.parse(weekResetsAt) : NaN
   // (a reset in the past or more than a week ahead is not this week's: the fixed Sunday stands)
   if (Number.isFinite(reset) && reset > now && reset - now <= 7 * DAY_MS) week = reset - 7 * DAY_MS

@@ -1,9 +1,9 @@
 // Pure rules: what a tool call, a thought or a site means for the office.
-import { L } from './dil'
+import { L, t, tx, sec } from './dil'
 import { kisaAd, modelBilgisi } from './model'
-import type { Activity, Duty, FeedKind, MascotKind, Progress, Screen, SiteKind, ThinkKind, Usage, Worker } from '../types'
-import { dil, pct, t } from './dil'
-import { genelPencereler, kisaPencere, limitLabel as kotaLimitLabel, pencereMs, pencereOf, planSekli } from './kota'
+import type { Activity, Duty, MascotKind, Progress, Screen, SiteKind, ThinkKind, Worker } from '../types'
+import { limitLabel as kotaLimitLabel } from './kota'
+import { OZEL_AD } from './maskotlar'
 
 /**
  * A table of Turkish words read in the language in use: each key's value is `t()` of its Turkish word,
@@ -40,11 +40,6 @@ export function hash(text: string): number {
 
 export function pick<T>(list: readonly T[], seed: string): T {
   return list[hash(seed) % list.length] as T
-}
-
-/** A desk's identity by hire order: 'Ajan 1', 'Ajan 2', … (never reused in a session). */
-export function nameFor(index: number): string {
-  return `Ajan ${Math.max(0, Math.floor(index)) + 1}`
 }
 
 export const ACTIVITY_LABEL: Readonly<Record<Activity, string>> = ceviri({
@@ -141,7 +136,6 @@ export type ScreenSpec = Omit<Screen, 'at'>
 
 export type ToolReading = {
   activity: Activity
-  feed: FeedKind
   bubble: string
   detail: string
   site?: SiteKind
@@ -177,82 +171,162 @@ export function readTool(tool: string, input: Record<string, unknown>): ToolRead
   const path = str(input.file_path) || str(input.notebook_path) || str(input.path)
   const file = clip(baseName(path), 28)
   const url = str(input.url)
-  const short = tool.startsWith('mcp__') ? tool.split('__').slice(-1)[0] ?? tool : tool
+  const short = tool.startsWith('mcp__') ? (tool.split('__').slice(-1)[0] ?? tool) : tool
   const said = (verb: string, what = '') => (what ? `${verb} · ${what}` : verb)
   const fileScreen = (kind: 'file-read' | 'file-write', fallback: string): ScreenSpec => ({ kind, label: file || fallback })
 
   switch (tool) {
     case 'Read':
-      return { activity: 'reading', feed: 'read', label: 'Okuma', bubble: `Okuyorum: ${file}`, detail: said('okudu', file), screen: fileScreen('file-read', 'Dosya') }
+      return { activity: 'reading', label: 'Okuma', bubble: `Okuyorum: ${file}`, detail: said('okudu', file), screen: fileScreen('file-read', 'Dosya') }
     case 'Grep':
-      return { activity: 'reading', feed: 'read', label: 'Arama', bubble: 'Dosyalarda arıyorum', detail: 'dosyalarda aradı', screen: { kind: 'search', label: safeQuery(input.pattern) || 'Arama' } }
+      return {
+        activity: 'reading',
+        label: 'Arama',
+        bubble: 'Dosyalarda arıyorum',
+        detail: 'dosyalarda aradı',
+        screen: { kind: 'search', label: safeQuery(input.pattern) || 'Arama' },
+      }
     case 'Glob':
-      return { activity: 'reading', feed: 'read', label: 'Dosya bulma', bubble: 'Dosya arıyorum', detail: 'dosya aradı', screen: { kind: 'search', label: safeQuery(input.pattern) || 'Dosya bulma' } }
+      return {
+        activity: 'reading',
+        label: 'Dosya bulma',
+        bubble: 'Dosya arıyorum',
+        detail: 'dosya aradı',
+        screen: { kind: 'search', label: safeQuery(input.pattern) || 'Dosya bulma' },
+      }
     case 'Edit':
     case 'MultiEdit':
-      return { activity: 'writing', feed: 'write', label: 'Düzenleme', bubble: `Düzenliyorum: ${file}`, detail: said('düzenledi', file), screen: fileScreen('file-write', 'Dosya') }
+      return { activity: 'writing', label: 'Düzenleme', bubble: `Düzenliyorum: ${file}`, detail: said('düzenledi', file), screen: fileScreen('file-write', 'Dosya') }
     case 'Write':
-      return { activity: 'writing', feed: 'write', label: 'Yazma', bubble: `Yazıyorum: ${file}`, detail: said('yazdı', file), screen: fileScreen('file-write', 'Yeni dosya') }
+      return { activity: 'writing', label: 'Yazma', bubble: `Yazıyorum: ${file}`, detail: said('yazdı', file), screen: fileScreen('file-write', 'Yeni dosya') }
     case 'NotebookEdit':
-      return { activity: 'writing', feed: 'write', label: 'Not defteri', bubble: `Not defteri: ${file}`, detail: said('not defterini düzenledi', file), screen: fileScreen('file-write', 'Not defteri') }
+      return {
+        activity: 'writing',
+        label: 'Not defteri',
+        bubble: `Not defteri: ${file}`,
+        detail: said('not defterini düzenledi', file),
+        screen: fileScreen('file-write', 'Not defteri'),
+      }
     case 'Bash':
     case 'PowerShell': {
       // a codex / gemini / agy CLI run is a job handed to an outside worker
       const ext = readExternal(str(input.command))
       if (ext) {
-        const who = ext.cli === 'agy' && !ext.model ? 'Antigravity' : modelLabel(ext.model ?? EXT_DEFAULT_MODEL[ext.cli])
+        const who =
+          ext.cli === 'harici' || ext.profile === 'harici' ? OZEL_AD.uzun : ext.cli === 'agy' && !ext.model ? 'Antigravity' : modelLabel(ext.model ?? EXT_DEFAULT_MODEL[ext.cli])
 
-        return { activity: 'delegating', feed: 'ext', label: 'Dış işçi', bubble: `${who} işe koşuldu`, detail: 'dış işçiye görev verdi', screen: { kind: 'ext', label: who } }
+        return { activity: 'delegating', label: 'Dış işçi', bubble: `${who} işe koşuldu`, detail: 'dış işçiye görev verdi', screen: { kind: 'ext', label: who } }
       }
       // the call's own one-line description reads as a sentence; the command itself never shows
       const what = clip(str(input.description), 34)
 
-      return { activity: 'running', feed: 'run', label: 'Komut', bubble: what ? `Komut: ${clip(what, 26)}` : 'Komut çalıştırıyorum', detail: said('komut çalıştırdı', what), screen: { kind: 'cmd', label: cmdKind(str(input.command)) } }
+      return {
+        activity: 'running',
+        label: 'Komut',
+        bubble: what ? `Komut: ${clip(what, 26)}` : 'Komut çalıştırıyorum',
+        detail: said('komut çalıştırdı', what),
+        screen: { kind: 'cmd', label: cmdKind(str(input.command)) },
+      }
     }
+    case 'TaskStop':
+    case 'KillShell':
+      return { activity: 'running', label: 'Durdurma', bubble: 'Görevi durduruyorum', detail: 'görevi durdurdu', screen: { kind: 'cmd', label: 'durdurma' } }
+    case 'TaskOutput':
+    case 'BashOutput':
+      return {
+        activity: 'reading',
+        label: 'Çıktı',
+        bubble: 'Görevin çıktısına bakıyorum',
+        detail: 'görev çıktısına baktı',
+        screen: { kind: 'file-read', label: 'Çıktı' },
+      }
+    case 'Workflow':
+      return { activity: 'delegating', label: 'İş akışı', bubble: 'İş akışını başlatıyorum', detail: 'iş akışı başlattı', screen: { kind: 'msg', label: 'İş akışı' } }
+    case 'SubagentHandback':
+      return { activity: 'messaging', label: 'Rapor', bubble: 'Raporumu teslim ediyorum', detail: 'raporunu teslim etti', screen: { kind: 'msg', label: 'Rapor' } }
     case 'Monitor':
-      return { activity: 'running', feed: 'run', label: 'İzleme', bubble: 'Süreci izliyorum', detail: 'süreci izliyor', screen: { kind: 'cmd', label: 'izleme' } }
+      return { activity: 'running', label: 'İzleme', bubble: 'Süreci izliyorum', detail: 'süreci izliyor', screen: { kind: 'cmd', label: 'izleme' } }
     case 'WebSearch': {
       const query = str(input.query)
       const found = siteOf(`${query} ${(input.allowed_domains as string[] | undefined)?.join(' ') ?? ''}`)
       const site = found === 'web' ? 'google' : found
 
-      return { activity: 'web', feed: 'web', site, label: 'Web araması', bubble: `Arıyorum: ${clip(query, 26)}`, detail: said('web’de aradı', clip(query, 30)), screen: { kind: 'search', label: safeQuery(query) || 'Web araması', site } }
+      return {
+        activity: 'web',
+        site,
+        label: 'Web araması',
+        bubble: `Arıyorum: ${clip(query, 26)}`,
+        detail: said('web’de aradı', clip(query, 30)),
+        screen: { kind: 'search', label: safeQuery(query) || 'Web araması', site },
+      }
     }
     case 'WebFetch': {
       const site = siteOf(url)
 
-      return { activity: 'web', feed: 'web', site, label: 'Sayfa okuma', bubble: `${SITE_LABEL[site]} okuyorum`, detail: `${SITE_LABEL[site]} sayfası okudu`, screen: { kind: 'site', label: SITE_LABEL[site], site } }
+      return {
+        activity: 'web',
+        site,
+        label: 'Sayfa okuma',
+        bubble: `${SITE_LABEL[site]} okuyorum`,
+        detail: `${SITE_LABEL[site]} sayfası okudu`,
+        screen: { kind: 'site', label: SITE_LABEL[site], site },
+      }
     }
     case 'Agent':
     case 'Task':
-      return { activity: 'delegating', feed: 'hire', label: 'Görevlendirme', bubble: `Görev veriyorum: ${clip(str(input.description), 24)}`, detail: said('görev verdi', clip(str(input.description), 32)), screen: { kind: 'msg', label: clip(talkText(undefined, input.description), 26) || 'Yeni görev' } }
+      return {
+        activity: 'delegating',
+        label: 'Görevlendirme',
+        bubble: `Görev veriyorum: ${clip(str(input.description), 24)}`,
+        detail: said('görev verdi', clip(str(input.description), 32)),
+        screen: { kind: 'msg', label: clip(talkText(undefined, input.description), 26) || 'Yeni görev' },
+      }
     case 'TodoWrite':
     case 'TaskCreate':
     case 'TaskUpdate':
     case 'EnterPlanMode':
     case 'ExitPlanMode':
     case 'mcp__ccd_turn__update_plan':
-      return { activity: 'planning', feed: 'plan', label: 'Plan', bubble: 'Planı tahtaya yazıyorum', detail: 'planı güncelledi', screen: { kind: 'plan', label: 'Plan' } }
+      return { activity: 'planning', label: 'Plan', bubble: 'Planı tahtaya yazıyorum', detail: 'planı güncelledi', screen: { kind: 'plan', label: 'Plan' } }
     case 'SendMessage': {
       const to = String(input.to ?? '')
       const name = /^[\p{L}\p{N} _.@-]{1,40}$/u.test(to) && !/^session_/i.test(to) ? clip(to.replace(/@.*$/, ''), 16) : 'başka oturum'
 
-      return { activity: 'messaging', feed: 'talk', label: 'Mesaj', bubble: `Mesaj: ${clip(to, 16)}`, detail: 'mesaj gönderdi', screen: { kind: 'msg', label: name || 'Mesaj' } }
+      return { activity: 'messaging', label: 'Mesaj', bubble: `Mesaj: ${clip(to, 16)}`, detail: 'mesaj gönderdi', screen: { kind: 'msg', label: name || 'Mesaj' } }
     }
     case 'AskUserQuestion':
-      return { activity: 'waiting', feed: 'wait', label: 'Soru', bubble: 'Sana bir sorum var!', detail: 'sana soru sordu', screen: { kind: 'wait', label: 'Soru' } }
+      return { activity: 'waiting', label: 'Soru', bubble: 'Sana bir sorum var!', detail: 'sana soru sordu', screen: { kind: 'wait', label: 'Soru' } }
     case 'Skill':
-      return { activity: 'reading', feed: 'read', label: 'Beceri', bubble: `Beceri: ${clip(str(input.skill), 22)}`, detail: said('beceri yükledi', clip(str(input.skill), 26)), screen: { kind: 'file-read', label: clip(baseName(str(input.skill)), 28) || 'Beceri' } }
+      return {
+        activity: 'reading',
+        label: 'Beceri',
+        bubble: `Beceri: ${clip(str(input.skill), 22)}`,
+        detail: said('beceri yükledi', clip(str(input.skill), 26)),
+        screen: { kind: 'file-read', label: clip(baseName(str(input.skill)), 28) || 'Beceri' },
+      }
     case 'ToolSearch':
-      return { activity: 'reading', feed: 'read', label: 'Araç kutusu', bubble: 'Araç kutusunu karıştırıyorum', detail: 'araç kutusuna baktı', screen: { kind: 'search', label: safeQuery(input.query) || 'Araç kutusu' } }
+      return {
+        activity: 'reading',
+        label: 'Araç kutusu',
+        bubble: 'Araç kutusunu karıştırıyorum',
+        detail: 'araç kutusuna baktı',
+        screen: { kind: 'search', label: safeQuery(input.query) || 'Araç kutusu' },
+      }
     case 'Artifact':
-      return { activity: 'writing', feed: 'write', label: 'Yapıt', bubble: 'Yapıtı yayınlıyorum', detail: 'yapıt yayınladı', screen: { kind: 'file-write', label: file || 'Yapıt' } }
+      return { activity: 'writing', label: 'Yapıt', bubble: 'Yapıtı yayınlıyorum', detail: 'yapıt yayınladı', screen: { kind: 'file-write', label: file || 'Yapıt' } }
   }
 
   if (/browser|chrome|playwright|navigate|computer/i.test(tool)) {
     const site = siteOf(url || str(input.text) || str(input.query))
 
-    return { activity: 'web', feed: 'web', site, label: 'Tarayıcı', bubble: url ? `${SITE_LABEL[site]} açıyorum` : 'Tarayıcıyı kullanıyorum', detail: url ? `${SITE_LABEL[site]} açtı` : 'tarayıcı kullandı', screen: { kind: 'site', label: url ? SITE_LABEL[site] : 'Tarayıcı', site } }
+    return {
+      activity: 'web',
+      site,
+      label: 'Tarayıcı',
+      bubble: url ? `${SITE_LABEL[site]} açıyorum` : 'Tarayıcıyı kullanıyorum',
+      detail: url ? `${SITE_LABEL[site]} açtı` : 'tarayıcı kullandı',
+      screen: { kind: 'site', label: url ? SITE_LABEL[site] : 'Tarayıcı', site },
+    }
   }
 
   if (tool.startsWith('mcp__')) {
@@ -261,10 +335,23 @@ export function readTool(tool: string, input: Record<string, unknown>): ToolRead
     const isWeb = /search|fetch|scrape|research|consensus|pubmed|context7|docs/i.test(tool)
     const site = isWeb ? siteOf(tool) : undefined
 
-    return { activity: isWeb ? 'web' : 'running', feed: isWeb ? 'web' : 'run', site, label: 'Bağlayıcı', bubble: `${clip(name, 16)} kullanıyorum`, detail: `${clip(name, 22)} kullandı`, screen: isWeb ? { kind: 'site', label: clip(name, 18), site } : { kind: 'tool', label: clip(name, 18) } }
+    return {
+      activity: isWeb ? 'web' : 'running',
+      site,
+      label: 'Bağlayıcı',
+      bubble: `${clip(name, 16)} kullanıyorum`,
+      detail: `${clip(name, 22)} kullandı`,
+      screen: isWeb ? { kind: 'site', label: clip(name, 18), site } : { kind: 'tool', label: clip(name, 18) },
+    }
   }
 
-  return { activity: 'running', feed: 'run', label: 'Araç', bubble: `${clip(tool, 20)} kullanıyorum`, detail: `${clip(tool, 24)} kullandı`, screen: { kind: 'tool', label: clip(tool, 18) } }
+  return {
+    activity: 'running',
+    label: 'Araç',
+    bubble: `${clip(tool, 20)} kullanıyorum`,
+    detail: `${clip(tool, 24)} kullandı`,
+    screen: { kind: 'tool', label: clip(tool, 18) },
+  }
 }
 
 // —— command kinds: one white-listed word for a shell command, never its arguments ——
@@ -469,19 +556,13 @@ export function thoughtGist(text: string, max: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   if (flat === '') return ''
   const sentences = flat.split(/(?<=[.!?:])\s+/).filter(s => s.length > 8)
-  const last = sentences.length > 1 ? sentences[sentences.length - 2] ?? '' : sentences[0] ?? flat
+  const last = sentences.length > 1 ? (sentences[sentences.length - 2] ?? '') : (sentences[0] ?? flat)
 
   return clip(last, max)
 }
 
 const QUIPS_TR = {
-  hello: [
-    'Merhaba patron! Hemen başlıyorum.',
-    'Kahvemi aldım, işe koyuluyorum.',
-    'Görev bende, merak etme.',
-    'Masam hazır, başlıyorum!',
-    'İlk günüm, heyecanlıyım!',
-  ],
+  hello: ['Merhaba patron! Hemen başlıyorum.', 'Kahvemi aldım, işe koyuluyorum.', 'Görev bende, merak etme.', 'Masam hazır, başlıyorum!', 'İlk günüm, heyecanlıyım!'],
   done: ['Rapor masanızda!', 'Tamamdır, teslim!', 'İş bitti patron.', 'Hepsi hazır!', 'Görev tamam ✓'],
   fail: ['Bir sorun çıktı…', 'Takıldım patron.', 'Bu iş olmadı…'],
   idle: ['Kahve molası.', 'Sıradaki işi bekliyorum.', 'Ofis sakin.', 'Hazırım, ne yapalım?'],
@@ -512,19 +593,45 @@ export function fmtDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
   if (s < 60) return t('{s}sn', { s })
   const m = Math.floor(s / 60)
-  if (m < 60) return t('{m}dk {s}sn', { m, s: s % 60 })
   const h = Math.floor(m / 60)
-  if (h < 24) return t('{h}sa {m}dk', { h, m: m % 60 })
+  const uzun = m < 60 ? t('{m}dk {s}sn', { m, s: s % 60 }) : h < 24 ? t('{h}sa {m}dk', { h, m: m % 60 }) : t('{d}g {h}sa', { d: Math.floor(h / 24), h: h % 24 })
 
-  return t('{d}g {h}sa', { d: Math.floor(h / 24), h: h % 24 })
+  // '4g', '2sa', '12dk': a zero after the unit says nothing
+  return uzun.replace(/ 0\D+$/, '')
 }
 
-/** A duration's trailing seconds, in either language ('5dk 12sn' → '5dk', '5m 12s' → '5m'). */
-const NO_SECONDS = / \d+(?:sn|s)$/
+// —— yerel saat ——
 
-/** Istanbul wall time (UTC+3 all year) for a clock-reading `now`. */
+const ISTANBUL_DK = 180
+const bilgisayar = (at: number): number => -new Date(at).getTimezoneOffset()
+let dilimOku = bilgisayar
+/** Saat dilimini okuyan işlev (UTC'nin doğusuna dakika); boş çağrı bilgisayarınkine döner. */
+export function saatDilimi(oku?: (at: number) => number): void {
+  dilimOku = oku ?? bilgisayar
+}
+/** O andaki saat farkı (ms), yaz saatiyle; okunamazsa İstanbul'unki. */
+export function dilimMs(at: number): number {
+  let dk = NaN
+  try {
+    dk = dilimOku(at)
+  } catch {
+    // okunamadı
+  }
+
+  return (Number.isFinite(dk) ? dk : ISTANBUL_DK) * 60_000
+}
+/** Yerel saat, dönen tarihin UTC alanlarındadır. */
+export const yerel = (at: number): Date => new Date(at + dilimMs(at))
+/** UTC alanlarıyla verilen yerel saatin gerçek anı (geçiş gününde de). */
+export function yerelAn(alan: number): number {
+  const at = alan - dilimMs(alan)
+
+  return alan - dilimMs(at)
+}
+
+/** The computer's own wall time for a clock-reading `now` (the name is from when it was Istanbul's for all). */
 export function istanbul(now: number): { h: number; m: number; s: number; text: string } {
-  const d = new Date(now + 3 * 3600_000)
+  const d = yerel(now)
   const h = d.getUTCHours()
   const m = d.getUTCMinutes()
   const s = d.getUTCSeconds()
@@ -539,7 +646,7 @@ export function resetIn(resetsAt: string | undefined, now: number): string {
   if (Number.isNaN(at)) return ''
 
   // whole minutes, rounded up: the text changes once a minute, not on every redraw
-  return fmtDuration(Math.ceil((at - now) / 60_000) * 60_000).replace(/ \d+sn$/, '')
+  return fmtDuration(Math.ceil((at - now) / 60_000) * 60_000)
 }
 
 // —— limit forecast ——————————————————————————————————————————
@@ -589,7 +696,10 @@ export function bandPaceOf(text: string): BandPace | undefined {
     if (typeof v?.at !== 'number' || !Array.isArray(v.list)) return undefined
     const list = v.list.filter(
       (f): f is BandForecast =>
-        !!f && typeof f.kind === 'string' && [f.percent, f.resetsAt, f.projected, f.runOutAt].every(n => typeof n === 'number' && Number.isFinite(n)) && typeof f.status === 'string',
+        !!f &&
+        typeof f.kind === 'string' &&
+        [f.percent, f.resetsAt, f.projected, f.runOutAt].every(n => typeof n === 'number' && Number.isFinite(n)) &&
+        typeof f.status === 'string',
     )
 
     return { at: v.at, list }
@@ -617,10 +727,17 @@ export function bandRate(kind: string, pct: number, resetAt: number, now: number
  * the recent readings (the last hour for the 5-hour limit, the last day for the week),
  * blended with the average since the window opened, so one burst does not swing it.
  */
-export function forecast(kind: string, pct: number, resetsAt: string | undefined, samples: readonly Sample[], now: number, pace: BandPace | undefined = bandPace): Forecast {
+export function forecast(
+  kind: string,
+  pct: number,
+  resetsAt: string | undefined,
+  samples: readonly Sample[],
+  now: number,
+  pace: BandPace | undefined = bandPace,
+): Forecast {
   const resetAt = resetsAt ? Date.parse(resetsAt) : NaN
   const hasReset = Number.isFinite(resetAt) && resetAt > now
-  const span = WINDOW_MS[kind] ?? WINDOW_MS.seven_day as number
+  const span = WINDOW_MS[kind] ?? (WINDOW_MS.seven_day as number)
   const isFive = kind === 'five_hour'
   const recentMs = isFive ? 60 * 60_000 : 48 * 3_600_000
   // the week's slope only once its readings span a day: hours of work alone overstate a week
@@ -653,38 +770,47 @@ export function forecast(kind: string, pct: number, resetsAt: string | undefined
     // at least half an hour (5-hour) or a whole day (week) under the average
     if (hours > (isFive ? 0.1 : 0.5)) average = pct / Math.max(hours, isFive ? 0.5 : 24)
   }
-  const own = slope !== undefined && average !== undefined ? 0.65 * slope + 0.35 * average : slope ?? average
+  const own = slope !== undefined && average !== undefined ? 0.65 * slope + 0.35 * average : (slope ?? average)
   // kota-bandi's pace first, when it runs: one forecast for the band and the office
   const rate = (hasReset ? bandRate(kind, pct, resetAt, now, pace) : undefined) ?? own
-  if (!hasReset) return { rate, line: pct > 0 ? 'sıfırlanma zamanı bilinmiyor' : 'ilk mesajla başlar', tone: 'idle' }
-  if (rate === undefined) return { resetAt, line: `sıfırlanma ${resetIn(resetsAt, now)} sonra · hız ölçülüyor`, tone: 'idle' }
-  if (rate < 0.05) return { rate, resetAt, atReset: pct, line: `sabit · sıfırlanma ${resetIn(resetsAt, now)} sonra`, tone: 'ok' }
+  if (!hasReset)
+    return { rate, line: pct > 0 ? tx('yenilenme zamanı bilinmiyor', 'renewal time unknown') : tx('ilk mesajla başlar', 'starts with the first message'), tone: 'idle' }
+  if (rate === undefined) return { resetAt, line: tx('hız ölçülüyor', 'measuring the pace'), tone: 'idle' }
+  if (rate < 0.05) return { rate, resetAt, atReset: pct, line: tx('şu an harcanmıyor', 'not being used now'), tone: 'ok' }
   const hoursLeft = (resetAt - now) / 3_600_000
   const atReset = pct + rate * hoursLeft
   if (atReset >= 100) {
     const fullAt = now + ((100 - pct) / rate) * 3_600_000
-    const early = fmtDuration(resetAt - fullAt).replace(/ \d+sn$/, '')
+    const early = fmtDuration(resetAt - fullAt).replace(/ \d+sn?$/, '')
     const at = isFive ? istanbul(fullAt).text.slice(0, 5) : dayTime(fullAt)
 
-    return { rate, resetAt, fullAt, line: `bu hızla ${at}'de dolar · sıfırlanmadan ${early} önce`, tone: 'bad' }
+    return {
+      rate,
+      resetAt,
+      fullAt,
+      line: sec(`bu hızla ${at} gibi biter, yenilenmeden ${early} önce`, `at this pace it runs out around ${at}, ${early} before renewal`, `reicht so bis etwa ${at}, ${early} vor der Erneuerung`, `a este ritmo se acaba hacia ${at}, ${early} antes de renovarse`, `à ce rythme, épuisé vers ${at}, ${early} avant le renouvellement`),
+      tone: 'bad',
+    }
   }
   const tone = atReset >= 85 ? 'warn' : 'ok'
+  const kalir = Math.max(1, 100 - Math.round(atReset))
 
-  return { rate, resetAt, atReset, line: `yenilenmede tahmini ≈%${Math.round(atReset)} · ${resetIn(resetsAt, now)} sonra`, tone }
+  return { rate, resetAt, atReset, line: sec(`bu hızla yeter, o ana ≈%${kalir} kalır`, `it lasts at this pace, ≈${kalir}% left by then`, `reicht bei diesem Tempo, dann bleiben ≈${kalir} %`, `a este ritmo alcanza, quedará ≈${kalir} %`, `ça suffit à ce rythme, il restera ≈${kalir} %`), tone }
 }
 
 const GUN = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt']
+const GUN_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-/** "Sal 14:20" in Istanbul time. */
+/** "Sal 14:20" in the computer's time. */
 export function dayTime(t: number): string {
-  const d = new Date(t + 3 * 3_600_000)
+  const d = yerel(t)
 
-  return `${GUN[d.getUTCDay()]} ${istanbul(t).text.slice(0, 5)}`
+  return `${tx(GUN[d.getUTCDay()]!, GUN_EN[d.getUTCDay()]!)} ${istanbul(t).text.slice(0, 5)}`
 }
 
-/** Today's date in Istanbul, YYYY-MM-DD: the key the day's cost is kept under. */
+/** Today's date on this computer, YYYY-MM-DD: the key the day's cost is kept under. */
 export function dayKey(t: number): string {
-  return new Date(t + 3 * 3_600_000).toISOString().slice(0, 10)
+  return yerel(t).toISOString().slice(0, 10)
 }
 
 /** Adds a reading, keeping the list short and only what moved (or every 5 minutes). */
@@ -704,68 +830,54 @@ export function level(pct: number | undefined): { color: string; word: string } 
   return { color: '#22C55E', word: 'rahat' }
 }
 
-
 // —— the live subagent count ——————————————————————————————————
-
-export type AgentCounts = { claude: number; codex: number; agy: number; total: number }
-
-/**
- * The subagents at work right now, by platform: a desk that is seated, not finished and not leaving (a helper
- * waiting for your approval counts; a teammate idle for a message does not). Claude Code's own loops are
- * 'claude'; Codex and Antigravity come from their mascots (the platform the desk runs on).
- */
-export function agentCounts(list: readonly Pick<Worker, 'id' | 'endedAt' | 'activity' | 'via' | 'model' | 'guess' | 'kind'>[]): AgentCounts {
-  const out: AgentCounts = { claude: 0, codex: 0, agy: 0, total: 0 }
-  for (const w of list) {
-    if (w.id === 'boss' || w.endedAt !== undefined || w.activity === 'leaving' || w.activity === 'idle') continue
-    const m = mascotFor(w, false)
-    if (m === 'gpt') out.codex++
-    else if (m === 'agy') out.agy++
-    else out.claude++
-    out.total++
-  }
-
-  return out
-}
 
 // —— models, mascots and duties ——————————————————————————————
 
-export type MascotFamily = 'Claude' | 'GPT' | 'Antigravity'
+export type MascotFamily = 'Claude' | 'GPT' | 'Antigravity' | 'HARICI' | 'Diğer'
 
-/** The three platform mascots and the boss: the model is written on the desk, it does not pick the look. */
+/** The four platform mascots and the boss: the model is written on the desk, it does not pick the look. */
 export const MASCOT_INFO: Readonly<Record<MascotKind, { label: string; family: MascotFamily; accent: string; creature: string }>> = {
-  claude: { label: 'Claude', family: 'Claude', accent: '#E8833A', creature: 'turuncu çalışan' },
-  gpt: { label: 'GPT', family: 'GPT', accent: '#3FA66B', creature: 'yeşil çalışan' },
-  agy: { label: 'Antigravity', family: 'Antigravity', accent: '#3B82C4', creature: 'mavi çalışan' },
-  boss: { label: 'Patron', family: 'Claude', accent: '#E8833A', creature: 'taçlı turuncu çalışan' },
+  claude: { label: 'Claude', family: 'Claude', accent: '#D97757', creature: OZEL_AD.yaratik },
+  gpt: { label: 'GPT', family: 'GPT', accent: '#3B7DDD', creature: 'bulut' },
+  agy: { label: 'Antigravity', family: 'Antigravity', accent: '#7B8CEB', creature: 'kristal canavar' },
+  harici: { label: OZEL_AD.uzun, family: OZEL_AD.uzun as MascotFamily, accent: '#E03A3E', creature: 'kese kâğıtlı misafir' },
+  diger: { label: 'Diğer', family: 'Diğer', accent: '#8F97A8', creature: 'gezgin' },
+  boss: { label: 'Patron', family: 'Claude', accent: '#D97757', creature: `taçlı ${OZEL_AD.yaratik}` },
 }
 
 const GPT_NAME = /(^|[^a-z])(sol|terra|luna|astra)([^a-z]|$)|(^|[^a-z])o\d{1,2}([^a-z0-9]|$)/
+// HARICI's own models (its swarm runs them): DeepSeek, GLM, Qwen, MiMo, Gemma
+const HARICI_NAME = /deepseek|(^|[^a-z])glm|qwen|mimo|(^|[^a-z])harici([^a-z]|$)/
 
 /**
  * The platform a model id points to, for a worker that carries no platform of its own (an old record,
- * the Gemini CLI). 'flash' reads as Gemini only inside a Gemini name.
- * Anything else is a Claude loop's: the boss keeps the crown.
+ * the Gemini CLI). 'flash' reads as Gemini only inside a Gemini name (deepseek-…-flash is HARICI's).
+ * Anything else is a Claude loop's: the boss keeps the crowned Claude.
  */
-export function mascotOf(model: string | undefined, isBoss?: boolean): MascotKind {
+export function mascotOf(model: string | undefined, isBoss?: boolean, bilinmeyen: MascotKind = 'claude'): MascotKind {
   if (isBoss) return 'boss'
   const m = splitEffort(model ?? '').model.toLowerCase()
   if (/opus|sonnet|haiku|fable|claude/.test(m)) return 'claude'
+  if (HARICI_NAME.test(m)) return 'harici'
   if (m.includes('gemini') || m.includes('gemma') || m.includes('argon')) return 'agy'
   if (GPT_NAME.test(m) || /gpt|codex|openai/.test(m)) return 'gpt'
 
-  return 'claude'
+  return m ? bilinmeyen : 'claude'
 }
 
 /**
- * A worker's mascot, by the platform it runs on and never by its model: the boss wears the crown,
- * a worker with a platform (Codex, Antigravity) is that platform's, a Claude Code loop is the orange one,
+ * A worker's mascot, by the platform it runs on and never by its model: the boss is the crowned Claude,
+ * a worker with a platform (Codex, Antigravity, HARICI) is that platform's, a Claude Code loop is Claude,
  * and an outside worker with no platform of its own (the Gemini CLI) is read off its model.
  */
-export function mascotFor(w: Pick<Worker, 'id' | 'model' | 'via' | 'guess'> & { kind?: Worker['kind']; platform?: Worker['platform'] }, isBoss = w.id === 'boss'): MascotKind {
+export function mascotFor(
+  w: Pick<Worker, 'id' | 'model' | 'via' | 'guess'> & { kind?: Worker['kind']; platform?: Worker['platform'] },
+  isBoss = w.id === 'boss',
+): MascotKind {
   if (isBoss) return 'boss'
   if (w.via) return w.via
-  // the platform says it even without a `via` (an older record): another Claude Code session is the orange worker on
+  // the platform says it even without a `via` (an older record): another Claude Code session is Claude on
   // any backend (GLM, DeepSeek, GPT through a proxy), Codex is Codex's, Antigravity Antigravity's
   switch (w.platform) {
     case 'claude_dis':
@@ -774,17 +886,29 @@ export function mascotFor(w: Pick<Worker, 'id' | 'model' | 'via' | 'guess'> & { 
       return 'gpt'
     case 'antigravity':
       return 'agy'
+    case 'harici':
+      return 'harici'
   }
-  if (w.kind === 'external') return mascotOf(w.model || w.guess)
+  // an outside worker whose model names no provider this mod knows takes the visitor's look, its name still shown
+  if (w.kind === 'external') return mascotOf(w.model || w.guess, false, 'diger')
 
   return 'claude'
 }
 
 const cap = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 
+/** HARICI's own models as people say them. */
+const HARICI_MODELS: Array<[RegExp, (m: RegExpExecArray) => string]> = [
+  [/deepseek[-_ ]?v?(\d+(?:\.\d+)?)?(?:[-_ ]?(flash|pro|chat|reasoner))?/, m => `DeepSeek${m[1] ? ` V${m[1]}` : ''}${m[2] ? ` ${cap(m[2])}` : ''}`],
+  [/glm[-_ ]?(\d+(?:\.\d+)?)?/, m => `GLM${m[1] ? `-${m[1]}` : ''}`],
+  [/qwen[-_ ]?(\d+(?:\.\d+)?)?(?:[-_ ]?(flash|max|plus|coder))?/, m => `Qwen${m[1] ? ` ${m[1]}` : ''}${m[2] ? ` ${cap(m[2])}` : ''}`],
+  [/mimo/, () => 'MiMo'],
+  [/gemma[-_ ]?(\d+)?/, m => `Gemma${m[1] ? ` ${m[1]}` : ''}`],
+]
+
 // the Claude CLI's short names ('sonnet', 'opus', 'opusplan', a workflow's model: 'sonnet') and the
-// version each stands for today (the CLI's model list: Opus 5.5, Fable 5.1, Sonnet 5.5, Haiku 5.5)
-const ALIAS_VERSION: Readonly<Record<string, string>> = { opus: '5.5', sonnet: '5.5', haiku: '5.5', fable: '5.1' }
+// version each stands for today (the CLI's model list: Opus 5.6, Fable 5.2, Sonnet 5.6, Haiku 5.5)
+const ALIAS_VERSION: Readonly<Record<string, string>> = { opus: '5.6', sonnet: '5.6', haiku: '5.5', fable: '5.2' }
 
 /** Words of a model id that are not part of its name (a channel, a date, the effort a CLI appends). */
 const NOT_NAME = /^(preview|latest|beta|alpha|exp|experimental|stable|fast|high|low|medium|minimal|xhigh|thinking|instruct|chat|it|v\d+|\d+|\d{8}|20\d\d)$/
@@ -807,14 +931,20 @@ const version = (major: string | undefined, minor: string | undefined): string =
 /**
  * A model id as people say it, with its version: 'claude-opus-5-5' → 'Opus 5.5', 'gpt-6.1-sol' →
  * 'GPT-6.1 Sol' (and 'gpt-6-sol' → 'GPT-6 Sol'), 'gemini-3.8-flash-high' → 'Gemini 3.8 Flash'
- * (agy's effort suffix dropped); a model not known yet → 'model okunuyor' (never a bare dash).
+ * (agy's effort suffix dropped), 'glm-5.3' → 'GLM-5.3'. An HARICI worker with no model → 'HARICI';
+ * a model not known yet → 'model okunuyor' (never a bare dash).
  */
-export function modelLabel(model: string | undefined, _via?: Worker['via']): string {
+export function modelLabel(model: string | undefined, via?: Worker['via']): string {
   const id = splitEffort(model ?? '').model.trim()
-  if (id === '') return 'model okunuyor'
+  if (id === '') return via === 'harici' ? OZEL_AD.uzun : 'model okunuyor'
   // '[1m]' and the like: the context window, not the model
   const m = id.toLowerCase().replace(/\[[^\]]*\]$/, '')
+  if (m === 'harici') return OZEL_AD.uzun
   if (m === 'codex') return 'Codex'
+  for (const [rule, say] of HARICI_MODELS) {
+    const hit = rule.exec(m)
+    if (hit) return say(hit)
+  }
   const claude = /(opus|sonnet|haiku|fable)[-_ ]?(\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/.exec(m)
   if (claude) return `${cap(claude[1] as string)} ${version(claude[2], claude[3])}`
   // any other family a future Claude brings: 'claude-orion-5-1' → 'Orion 5.1'
@@ -840,28 +970,14 @@ export function modelLabel(model: string | undefined, _via?: Worker['via']): str
 
   // a family none of the rules above names: model.ts's general reading (provider prefix, family, version)
   const b = modelBilgisi(id)
-  if (b.saglayici) return clip(kisaAd(b), 28)
 
-  return clip(id, 28)
-}
-
-/**
- * The shortest readable name of a model, for a desk card with room for one short word or two: the name up
- * to its version ('GPT-6.2 Sol' → 'GPT-6.2', 'Gemini 5 Zircon' → 'Gemini 5'), read off the plate's own
- * label by the same general rules (no list of names). Undefined where the plate's label is as short already.
- */
-export function modelShortLabel(model: string | undefined, via?: Worker['via']): string | undefined {
-  if (!model?.trim()) return undefined
-  const full = modelLabel(model, via)
-  const hit = /^(.*?\d[\d.]*)\s+\S.*$/.exec(full)
-  const short = hit ? (hit[1] as string) : full
-
-  return short.length >= 3 ? short : undefined
+  // (an unknown provider's id is made readable, never guessed: 'zephyr-orbit-3-2' → 'Zephyr Orbit 3.2')
+  return clip(b.saglayici ? kisaAd(b) : b.gorunen, 28)
 }
 
 // —— efforts ——
 
-/** An effort as the office keeps it: the CLIs' words, folded (Codex's ultra, a Turkish 'kapali' as off), or a number. */
+/** An effort as the office keeps it: the CLIs' words, folded (Codex's ultra, HARICI's kapali as off), or a number. */
 export type EffortKey = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra' | 'persistent' | 'off'
 
 const EFFORT_ALIAS: Readonly<Record<string, EffortKey>> = {
@@ -899,7 +1015,13 @@ const EFFORT_ALIAS: Readonly<Record<string, EffortKey>> = {
 export function normEffort(v: unknown): string | undefined {
   if (typeof v === 'number') return Number.isFinite(v) && v >= 0 ? String(Math.round(v)) : undefined
   if (typeof v !== 'string') return undefined
-  const w = v.trim().replace(/^["']+|["']+$/g, '').replace(/İ/g, 'i').replace(/I/g, 'ı').toLowerCase().replace(/\s+/g, ' ')
+  const w = v
+    .trim()
+    .replace(/^["']+|["']+$/g, '')
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'ı')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
   if (/^\d{1,7}$/.test(w)) return w
   const ascii = w.replace(/ı/g, 'i').replace(/ç/g, 'c').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ğ/g, 'g')
 
@@ -907,14 +1029,14 @@ export function normEffort(v: unknown): string | undefined {
 }
 
 // agy's suffix ('-high') only with its own words: '-max' and '-ultra' are parts of names
-// (qwen3-max, gpt-6.1-codex-max); a ':max' after the name says an effort; a shown name ends '(High)'
+// (qwen3-max, gpt-6.1-codex-max); HARICI's ':max' says an effort; a shown name ends '(High)'
 const SUFFIX = /^(.*[a-z0-9])[-_](minimal|low|medium|high|xhigh)$/i
 const SUFFIX_COLON = /^(.*[a-z0-9])\s*:\s*(minimal|low|medium|high|xhigh|max|ultra|kapali|off)$/i
 const SUFFIX_SHOWN = /^(.*[a-z0-9.])\s*\(\s*(minimal|low|medium|high|xhigh|max|ultra)\s*\)$/i
 
 /**
  * A model id and the effort written into it: agy names `gemini-3.8-flash-high` and
- * `claude-opus-5-5-medium`, some tools `model:high`. Without one the id comes back as it is.
+ * `claude-opus-5-5-medium`, HARICI's helper `glm-5.3:high`. Without one the id comes back as it is.
  */
 export function splitEffort(model: string): { model: string; effort?: string } {
   const hit = SUFFIX_COLON.exec(model.trim()) ?? SUFFIX_SHOWN.exec(model.trim()) ?? SUFFIX.exec(model.trim())
@@ -981,16 +1103,7 @@ export function effortWord(effort: string | undefined): string | undefined {
 export function modelLine(model: string | undefined, effort: string | undefined, via?: Worker['via']): string {
   const word = effortWord(effort ?? splitEffort(model ?? '').effort)
 
-  return word ? `${modelLabel(model, via)} · ${word}` : modelLabel(model, via)
-}
-
-export const DUTY_LABEL: Readonly<Record<Duty, string>> = {
-  builder: 'İnşaatçı',
-  critic: 'Eleştirmen',
-  evaluator: 'Değerlendirici',
-  explorer: 'Kâşif',
-  planner: 'Planlamacı',
-  general: 'Genel',
+  return word ? `${modelLabel(model, via)} · ${L(word)}` : modelLabel(model, via)
 }
 
 const DUTY_RULES: Array<[Duty, RegExp]> = [
@@ -1017,12 +1130,14 @@ export function dutyFor(info: { type?: string; task?: string; writes?: number; s
 // —— titles: what a desk's card says, from what its worker is given and what it does ——
 
 /** Titles a writing worker may keep while it writes (its task said what kind of writing). */
-const WRITERS = new Set(['Yazılımcı', 'İnşaatçı', 'Temizlikçi', 'Tasarımcı', 'Arşivci', 'Test Mühendisi', 'Çevirmen'])
+const WRITERS = new Set(['Yazılımcı', 'İnşaatçı', 'Temizlikçi', 'Tasarımcı', 'Arşivci', 'Test Mühendisi', 'Çevirmen', 'Kurgucu', 'Seslendirmen'])
 
 const TASK_TITLES: Array<[string, RegExp]> = [
   ['Test Mühendisi', /\btest|birim sına|unit test|regresyon/],
   ['Dedektif', /hata|bug|debug|neden|sorun|teşhis|kök|crash|araştır|investigat|research|incelemesi yap/],
-  ['Denetçi', /incele|review|denetle|denetç|audit|eleştir|critic|critique/],
+  ['Kurgucu', /\bvideo|kurgu|montaj|\bfilm|render/],
+  ['Seslendirmen', /seslendir|\bses\b|podcast|müzik|audio|dublaj/],
+  ['Denetçi', /incele|review|denetle|denetç|denetim|güvenlik|security|audit|eleştir|critic|critique/],
   ['Kontrolcü', /kontrol|doğrula|verify|check|sına|valid/],
   ['Mimar', /mimari|architect|altyapı|şema|schema/],
   ['Planlamacı', /plan|yol haritası|roadmap|strateji|strategy/],
@@ -1090,12 +1205,23 @@ export function workTitle(w: Pick<Worker, 'activity' | 'screen' | 'tool'>): stri
 }
 
 /**
- * A worker's title, deterministic: an outside CLI is a 'Dış Uzman', one that hires its own agents a
+ * A worker's title, deterministic: an outside CLI is named by its provider (disAd), one that hires its own agents a
  * 'Yedek Patron'; a test run makes a 'Test Mühendisi'; writing makes a 'Yazılımcı' unless the task
  * named a kind of writing; otherwise the task's words, then what it does, then its duty.
  */
-export function titleFor(w: Pick<Worker, 'kind' | 'task' | 'activity' | 'screen' | 'tool' | 'duty'> & { type?: string }, isParent = false): string {
-  if (w.kind === 'external') return 'Dış Uzman'
+/** Dış çalıştırmanın adı sağlayıcısıdır: Codex, Antigravity, Harici, Gemini, Claude; tanınmayan 'Dış Uzman' kalır. */
+export function disAd(w: Pick<Worker, 'via' | 'platform' | 'model'>): string {
+  if (w.via === 'harici' || w.platform === 'harici') return OZEL_AD.kisa
+  if (w.via === 'gpt' || w.platform === 'codex') return 'Codex'
+  if (w.via === 'agy' || w.platform === 'antigravity') return 'Antigravity'
+  if (w.platform === 'claude_dis') return 'Claude'
+  const m = mascotOf(w.model, false, 'diger')
+
+  return !w.model || m === 'diger' ? 'Dış Uzman' : m === 'agy' ? 'Gemini' : m === 'gpt' ? 'Codex' : m === 'harici' ? (modelLabel(w.model).split(/[ -]/)[0] as string) : 'Claude'
+}
+
+export function titleFor(w: Pick<Worker, 'kind' | 'task' | 'activity' | 'screen' | 'tool' | 'duty'> & Partial<Pick<Worker, 'via' | 'platform' | 'model'>> & { type?: string }, isParent = false): string {
+  if (w.kind === 'external') return disAd(w)
   if (isParent) return 'Yedek Patron'
   const byTask = taskTitle(w.task, w.type)
   const byWork = workTitle(w)
@@ -1125,13 +1251,26 @@ export function numberedName(title: string, others: readonly Pick<Worker, 'id' |
 
 // —— outside workers ——
 
-/** `profile` is read for codex only (`-p work` runs codex on that profile); gemini's -p is its prompt, never a profile. */
-export type ExternalCall = { cli: 'codex' | 'gemini' | 'agy'; model?: string; effort?: string; sandbox?: 'read' | 'write'; profile?: string }
+/**
+ * `cli` 'harici': the harici_suru helper run as a command. `profile` is read for codex only
+ * (`-p harici` runs codex on HARICI); gemini's -p is its prompt, never a profile. `models`: every
+ * model of an HARICI swarm (`--model glm-5.3:high,deepseek-v4.1-flash:high`), `model` its first.
+ */
+export type ExternalCall = {
+  cli: 'codex' | 'gemini' | 'agy' | 'harici'
+  model?: string
+  effort?: string
+  sandbox?: 'read' | 'write'
+  profile?: string
+  models?: Array<{ model: string; effort?: string }>
+}
 
 /** An outside CLI run without -m: the family it runs by default (Antigravity runs Gemini). */
 // agy without --model: its model is not known (it is not guessed); the Antigravity mascot and badge say the platform
-export const EXT_DEFAULT_MODEL: Readonly<Record<ExternalCall['cli'], string>> = { codex: 'codex', gemini: 'gemini', agy: '' }
+export const EXT_DEFAULT_MODEL: Readonly<Record<ExternalCall['cli'], string>> = { codex: 'codex', gemini: 'gemini', agy: '', harici: 'harici' }
 
+/** A codex profile's model and effort when its file cannot be read (~/.codex/harici.config.toml says glm-5.3, high). */
+export const PROFILE_DEFAULT: Readonly<Record<string, { model?: string; effort?: string }>> = { harici: { model: 'glm-5.3', effort: 'high' } }
 
 /** A codex config file's own model and effort: the `model =` and `model_reasoning_effort =` lines before its first table. */
 export function readCodexConfig(text: string): { model?: string; effort?: string } {
@@ -1149,15 +1288,40 @@ export function readCodexConfig(text: string): { model?: string; effort?: string
 // wrapper (timeout 600, env X=1, nohup, start /b, cmd /c, powershell -Command, bash -c), a path and quotes allowed
 const WRAP = String.raw`(?:(?:timeout(?:\.exe)?\s+(?:-\S+\s+)*\d+[smhd]?|nohup|time|exec|call|env(?:\s+-\S+)*|[A-Za-z_]\w*=\S*|\$env:\w+\s*=\s*\S+\s*;|start(?:\s+"[^"]*")?(?:\s+\/\w+)*|cmd(?:\.exe)?\s+\/[cCkK]|(?:pwsh|powershell)(?:\.exe)?(?:\s+-\w+)*|(?:ba|z)?sh\s+-l?c|npx(?:\.cmd)?(?:\s+-\S+)*|pnpm\s+dlx|bunx|wsl(?:\.exe)?(?:\s+-\S+)*)\s+["']?)*`
 const CMD_AT = String.raw`(?:^|[;&|(\n]|\$\()\s*(?:&\s*)?` + WRAP + String.raw`(?:"[^"\n]*[\\/]|'[^'\n]*[\\/]|["']?(?:[^\s"'|;&()]*[\\/])?)`
+// a script run through python (its flags allowed) or `uv run`
+const PY_RUN = String.raw`(?:(?:python3?|py)(?:\.exe)?["']?\s+(?:-[A-Za-z]\S*\s+)*|uv(?:\.exe)?\s+run\s+(?:(?:python3?|py)(?:\.exe)?\s+(?:-[A-Za-z]\S*\s+)*)?)?`
+// the helper under any dated name: harici_suru.py, 2026-11-08_claude_harici_suru.py
+const SCRIPT_AT = String.raw`["']?(?:[^\s"'|;&()]*[\\/])?[\w.-]*?`
 const CLI_RULES: Array<[ExternalCall['cli'], RegExp]> = [
   ['codex', new RegExp(CMD_AT + String.raw`codex(?:\.exe|\.cmd)?["']?(?=\s|$)`, 'i')],
   ['gemini', new RegExp(CMD_AT + String.raw`gemini(?:\.exe|\.cmd)?["']?(?=\s|$)`, 'i')],
   ['agy', new RegExp(CMD_AT + String.raw`agy(?:\.exe|\.cmd)?["']?(?=\s|$)`, 'i')],
+  ['harici', new RegExp(CMD_AT + PY_RUN + SCRIPT_AT + String.raw`harici_suru(?:\.py)?["']?(?=\s|$)`, 'i')],
 ]
 const SEP = new Set([';', '&&', '||', '|', '&'])
 // codex's flags that take a value (to find its subcommand after them)
-const CODEX_VALUE = new Set(['-m', '--model', '-p', '--profile', '-c', '--config', '-s', '--sandbox', '-a', '--ask-for-approval', '-C', '--cd', '-i', '--image', '--local-provider', '--enable', '--disable'])
+const CODEX_VALUE = new Set([
+  '-m',
+  '--model',
+  '-p',
+  '--profile',
+  '-c',
+  '--config',
+  '-s',
+  '--sandbox',
+  '-a',
+  '--ask-for-approval',
+  '-C',
+  '--cd',
+  '-i',
+  '--image',
+  '--local-provider',
+  '--enable',
+  '--disable',
+])
 const CODEX_JOBS = new Set(['exec', 'e', 'review'])
+// the helper's own housekeeping: no model is asked
+const HARICI_CHORES = new Set(['tara', 'kontrol', 'kabul', 'modeller', 'kota', 'ping', 'liste', 'yardim', 'help', 'test', 'durum'])
 
 const modelOf = (v: string | undefined) => (v && /^[\w.:/@-]{1,60}$/.test(v) ? v : undefined)
 const profileOf = (v: string | undefined) => (v && /^[\w.-]{1,40}$/.test(v) ? v.toLowerCase() : undefined)
@@ -1191,7 +1355,7 @@ function argWords(rest: string): string[] {
 
 // a quote a wrapper runs as a command line (bash -c "...", cmd /c "...", powershell -Command "...")
 const RUNS_QUOTE = /(?:(?:^|\s)-l?c|\/[cCkK]|-Command|-EncodedCommand)\s*$/i
-const CLI_PATH = /(?:^|[\\/])(?:codex|gemini|agy)(?:\.exe|\.cmd)?$/i
+const CLI_PATH = /(?:^|[\\/])(?:codex|gemini|agy|[\w.-]*harici_suru)(?:\.py|\.exe|\.cmd)?$/i
 
 /** The command with every quoted text blanked (same length), except a quote a wrapper runs. */
 function maskQuotes(cmd: string): string {
@@ -1220,9 +1384,9 @@ function maskQuotes(cmd: string): string {
 }
 
 /**
- * The outside worker a shell command starts (codex, gemini, agy), with its model,
+ * The outside worker a shell command starts (codex, gemini, agy, HARICI's helper), with its model,
  * effort and sandbox. Only those facts are read; the command itself is never kept. The effort comes
- * from `-c model_reasoning_effort=`, `--effort`/`--efor`, or the model id's suffix (agy `-high`, `:high`).
+ * from `-c model_reasoning_effort=`, `--effort`/`--efor`, or the model id's suffix (agy `-high`, HARICI `:high`).
  */
 export function readExternal(command: string): ExternalCall | undefined {
   if (typeof command !== 'string' || command === '') return undefined
@@ -1238,7 +1402,7 @@ export function readExternal(command: string): ExternalCall | undefined {
   if (!found) return undefined
   const out: ExternalCall = { cli: found.cli }
   const tokens = argWords(command.slice(found.end).split('\n')[0] ?? '')
-  let picked: { model: string; effort?: string } | undefined
+  let models: Array<{ model: string; effort?: string }> = []
   let positional: string | undefined
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i] as string
@@ -1248,8 +1412,15 @@ export function readExternal(command: string): ExternalCall | undefined {
     switch (flag) {
       case '-m':
       case '--model': {
-        const p = splitEffort((value() ?? '').trim())
-        if (modelOf(p.model) !== undefined) picked = p
+        // HARICI's helper takes a swarm: model:effort, model:effort
+        const v = value() ?? ''
+        const list = v
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean)
+          .map(s => splitEffort(s))
+          .filter(p => modelOf(p.model) !== undefined)
+        if (list.length > 0) models = list
         break
       }
       case '-c':
@@ -1258,7 +1429,7 @@ export function readExternal(command: string): ExternalCall | undefined {
         if (cfg?.[1] === 'model_reasoning_effort') out.effort = normEffort(cfg[2]) ?? out.effort
         else if (cfg?.[1] === 'model') {
           const m = modelOf((cfg[2] as string).replace(/^["']|["']$/g, ''))
-          if (m) picked = splitEffort(m)
+          if (m) models = [splitEffort(m)]
         }
         break
       }
@@ -1290,10 +1461,13 @@ export function readExternal(command: string): ExternalCall | undefined {
   }
   // codex runs a job only through exec (or review); its other subcommands are no outside worker
   if (out.cli === 'codex' && (positional === undefined || !CODEX_JOBS.has(positional))) return undefined
-  if (picked) {
-    out.model = picked.model
-    if (out.effort === undefined && picked.effort) out.effort = picked.effort
+  if (out.cli === 'harici' && positional !== undefined && HARICI_CHORES.has(positional)) return undefined
+  const first = models[0]
+  if (first) {
+    out.model = first.model
+    if (out.effort === undefined && first.effort) out.effort = first.effort
   }
+  if (models.length > 1) out.models = models.slice(0, 6).map(p => ((p.effort ?? out.effort) ? { model: p.model, effort: p.effort ?? out.effort } : { model: p.model }))
   if (out.profile === undefined) delete out.profile
   if (out.model === undefined) delete out.model
   if (out.effort === undefined) delete out.effort
@@ -1318,7 +1492,10 @@ export function talkText(summary: unknown, text: unknown): string {
 
 /** A SendMessage recipient as the office knows it: a worker id, 'boss', or '' when nobody here carries it. */
 export function resolveAddress(workers: readonly Worker[], to: string): string {
-  const want = String(to ?? '').replace(/\s*\[[^\]]*\]\s*$/, '').trim().toLowerCase()
+  const want = String(to ?? '')
+    .replace(/\s*\[[^\]]*\]\s*$/, '')
+    .trim()
+    .toLowerCase()
   if (want === '') return ''
   if (want === 'main' || want === 'team-lead') return 'boss'
   // a seated worker before one on its way out
@@ -1337,30 +1514,6 @@ export function resolveAddress(workers: readonly Worker[], to: string): string {
 
 // —— tiredness: the office slows as the plan's allowance runs low ——
 
-export type Fatigue = 0 | 1 | 2 | 3
-
-/** Fps and walking speed by tiredness. */
-export const FATIGUE_SPEED: Readonly<Record<Fatigue, number>> = { 0: 1, 1: 0.85, 2: 0.7, 3: 0.5 }
-
-/**
- * How tired the office is: from the higher of the 5-hour and weekly limits' use
- * (0 under 60 %, 1 to 79 %, 2 to 91 %, 3 from 92 % or when the 5-hour limit fills within half an hour at its pace).
- */
-export function fatigue(usage: Pick<Usage, 'limits' | 'samples'>, now: number): Fatigue {
-  const five = usage.limits.find(l => l.kind === 'five_hour')
-  const week = usage.limits.find(l => l.kind === 'seven_day')
-  const u = Math.max(five?.pct ?? 0, week?.pct ?? 0)
-  if (u >= 92) return 3
-  if (five) {
-    const f = forecast('five_hour', five.pct, five.resetsAt, (usage.samples?.five_hour ?? []) as Sample[], now)
-    if (f.fullAt !== undefined && f.fullAt <= now + 30 * 60_000) return 3
-  }
-  if (u >= 80) return 2
-  if (u >= 60) return 1
-
-  return 0
-}
-
 // —— 2.1 (#7): the pane's size correction (Ayarlar → Boyut) ——
 const SCALE_MIN = 0.7
 const SCALE_MAX = 1.3
@@ -1377,30 +1530,35 @@ export function stepScale(cur: number, dir: 1 | -1): number {
   return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round((cur + dir * 0.1) * 10) / 10))
 }
 
-/**
- * The team as a tree, for the Ekip tab: each worker under the one who hired it (`parentId`), depth first, in the
- * order given. A parent not in the list, or a loop, puts a worker at the top; nobody is shown twice or dropped.
- */
-export function treeOrder<T extends { id: string; parentId?: string }>(rows: readonly T[]): Array<{ w: T; depth: number }> {
-  const ids = new Set(rows.map(r => r.id))
-  const kids = new Map<string, T[]>()
-  const roots: T[] = []
-  for (const r of rows) {
-    const p = r.parentId
-    if (p !== undefined && p !== r.id && ids.has(p)) kids.set(p, [...(kids.get(p) ?? []), r])
-    else roots.push(r)
-  }
-  const out: Array<{ w: T; depth: number }> = []
-  const seen = new Set<string>()
-  const walk = (w: T, depth: number): void => {
-    if (seen.has(w.id)) return
-    seen.add(w.id)
-    out.push({ w, depth })
-    for (const k of kids.get(w.id) ?? []) walk(k, depth + 1)
-  }
-  for (const r of roots) walk(r, 0)
-  // (workers caught in a loop of parents have no root: shown at the top, after the rest)
-  for (const r of rows) walk(r, 0)
+// —— a desk's work in few words (at draw time: in the language on screen) ——
 
-  return out
+/** What a desk is at, in at most 14 characters: a file's name (its extension kept), a command's kind, a site; '' when it is at nothing. */
+export function kisaIs(w: Pick<Worker, 'activity' | 'endedAt' | 'screen'>): string {
+  if (w.endedAt !== undefined || w.activity === 'idle' || w.activity === 'leaving') return ''
+  const text = L(w.screen?.label ?? '')
+  if (text.length <= 14) return text
+  const ext = /\.[A-Za-z0-9]{1,5}$/.exec(text)?.[0] ?? ''
+
+  return `${text.slice(0, 13 - ext.length)}…${ext}`
 }
+
+/** Sentences that say more than the activity's own name does. */
+const EK_SOZ: ReadonlySet<string> = new Set(['Ekip çalışıyor, takipteyim.', 'Beklediğim iş bitti, devam ediyorum', 'Mesaj geldi, bakıyorum', 'Alt ajandan ses yok…'])
+
+/** What a bubble adds to the activity: a command's purpose, a thought's gist, whom a job went to; '' when it only says the activity again. */
+function ekSoz(bubble: string, label: string): string {
+  if (EK_SOZ.has(bubble) || bubble.startsWith('Sırada: ') || /^[^,:]{2,28}, .+!$/.test(bubble)) return L(bubble)
+  const govde = /^[^:]{2,26}: (.+)$/.exec(bubble)?.[1] ?? ''
+  const bas = (s: string): string => s.replace(/…$/, '').toLocaleLowerCase('tr').slice(0, 12)
+
+  return govde && !(label && (bas(govde).startsWith(bas(label)) || bas(label).startsWith(bas(govde)))) ? govde : ''
+}
+
+/** What a desk asks of you, else its job, else what its bubble adds, as one line of at most 48 characters. */
+export function cumle(w: Pick<Worker, 'id' | 'task' | 'bubble' | 'wait'> & Partial<Pick<Worker, 'screen'>>): string {
+  if (w.wait) return clip(L(w.wait.kind === 'yardimci' || w.wait.kind === 'arka-plan' ? isi(w) || w.bubble : w.bubble), 48)
+
+  return clip(L(isi(w)) || ekSoz(w.bubble, w.screen?.label ?? ''), 48)
+}
+/** The job an agent was given; none for the boss or for work it was found at. */
+const isi = (w: Pick<Worker, 'id' | 'task'>): string => (w.id !== 'boss' && w.task !== 'Önceden başlamış görev' && w.task !== 'Dış görev' ? w.task : '')

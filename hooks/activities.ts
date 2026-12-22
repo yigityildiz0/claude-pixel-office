@@ -1,18 +1,18 @@
-// Piksel Ofis 0.9: iş türüne göre etkinlik animasyonları (tasarım v5).
+// Claude Ofis 0.9: iş türüne göre etkinlik animasyonları (tasarım v5).
 // Bir işçinin son araçları/görevi/durumu → etkinlik (resim çiziyor, kod yazıyor, dedektif avında…).
 // Bu dosya saftır: rastgelelik yok (her "olasılık" hash(seed) ile), saat yok (now dışarıdan gelir).
 // Ham komut, yol ya da metin hiçbir zaman kalıcı duruma yazılmaz; yalnız türetilmiş işaretler (ActMark).
 //
 // Akış: tool.call → pickActivity (aday) → settleAct (2-kez kuralı: titreme yok) + withEv (tek seferlik
-// olay) → Worker.act/trail. Çizim anında actView süre/bağlam/yorgunluk/ambiyansı türetir, planActs
-// bütçeye göre hangi şeritlerin gömüleceğini seçer, actDefs yalnız kullanılanları yazar.
+// olay) → Worker.act/trail. Çizim anında actView hangi etkinliğin görüneceğini, hareketOf figürün
+// hareketini seçer.
 import type { ActLoop, ActMark, ActState, Activity, FaultCode, Worker } from '../types'
-import type { CharKind } from './char-data'
-import { ACTS, ACT_CSS, ACT_STRIPS, ACT_TRIGGERS, type ActEntry } from './activity-data'
-import { FATIGUE_SPEED, hash, readExternal } from './logic'
+import type { HareketAdi } from './turler'
+import { ACTS, ACT_TRIGGERS, type ActEntry } from './activity-data'
+import { hash, readExternal } from './logic'
 
-export { ACTS, ACT_CSS, ACT_STRIPS, ACT_TRIGGERS }
-export type { ActAnchor, ActClass, ActEntry, ActStrip } from './activity-data'
+export { ACTS, ACT_TRIGGERS }
+export type { ActClass, ActEntry } from './activity-data'
 
 // ——— sözleşme tipleri ————————————————————————————————————————
 
@@ -60,37 +60,16 @@ export type ActPick = {
 export type ActCtx = {
   now: number
   isBoss: boolean
-  fat: 0 | 1 | 2 | 3
-  /** bağlam yüzdesi (yalnız patron: bağlam oturumundur) */
-  ctxPct?: number
-  /** En dolu kullanım penceresi (kullanılmış yüzde); ölçüm yoksa uyarı türetilmez. */
-  limitPct?: number
-  /** 5 saatlik hak %100 */
-  limitFull: boolean
   /** meşgul ekip üyesi sayısı (patronun gözetlemesi için) */
   teamBusy: number
   /** meşgul bir denetçi/kontrolcü var (patron hakemlik yapar) */
   criticBusy: boolean
   /** ofis genelinde süren küresel kilit/ağ döngüsü (varsa tüm çalışanlara yansır) */
   globalLoop?: ActLoop
-  kind: CharKind
-  external: boolean
 }
-export type ActPart = { id: string; strip: string; at: number }
-export type ActView = {
-  main?: ActPart
-  ev?: ActPart & { until: number }
-  /** üst: ana etkinliğin üstüne binen yük göstergesi (overheat-sweat) */
-  over?: ActPart
-  /** detective-hunt şapkası (başın üstüne oturur) */
-  hat?: boolean
-  /** ek katmanlar: film-shoot_misir */
-  extra?: ActPart[]
-  /** masa mini paneli: Türkçe, tek satır, ≤ 16 karakter */
-  label?: string
-  /** fps ve gövde süresi çarpanı (yorgunluk) */
-  speed: number
-}
+export type ActPart = { id: string; at: number }
+/** Bir işçinin görünümü: süren ana etkinliği ve üstüne kısa süre oynayan olay. */
+export type ActView = { main?: ActPart; ev?: ActPart & { until: number } }
 
 // ——— etiketler (§7) ——————————————————————————————————————————
 
@@ -175,7 +154,6 @@ export const ACT_LABEL: Readonly<Record<string, string>> = {
   'kota-devam-yok': 'Alarm kurulamadı',
   'akis-yarim': 'Yanıt yarım',
   sertifika: 'Mühür geçersiz',
-  'baglam-uyari': 'Bağlam doluyor',
   'model-reddi': 'Bunu yapamam',
   'model-yok': 'Yanlış kapı',
   'gecersiz-istek': 'Form geri döndü',
@@ -190,10 +168,7 @@ export const ACT_LABEL: Readonly<Record<string, string>> = {
   'disk-dolu': 'Arşiv dolu',
   'git-catisma': 'Dallar düğüm',
   'isci-coktu': 'Hat koptu',
-  'kota-az': 'Kota azalıyor',
 }
-/** dış işçide kulaklık */
-export const EXTERNAL_LABEL = 'Dış hatta'
 
 // ——— küçük yardımcılar ————————————————————————————————————————
 
@@ -216,121 +191,41 @@ export const isEvent = (id: string): boolean => {
   return Boolean(e && (e.once || e.cls === 'olay'))
 }
 
-/** karakter türünün şeridi (sonsuz-dongu: turuncu → _turuncu, yesil → _yesil, mavi → _mavi), yoksa ortak şerit */
-export const stripFor = (id: string, kind: CharKind): string => {
-  const e = ACTS[id]
-  if (!e) return id
-
-  return e.strip[kind] ?? e.strip.def
-}
-
 /** [0, 1) arası tohumlu kesir */
 const frac = (seed: string): number => (hash(seed) % 10_000) / 10_000
 
-/** döngü kareleri: giriş sonrası (pingpong ise ileri-geri), üretici ile aynı sıra */
-export function loopFrames(id: string): number[] {
-  const e = ACTS[id]
-  const n = ACT_STRIPS[e?.strip.def ?? id]?.n ?? 1
-  const intro = e?.intro ?? 0
-  const seq: number[] = []
-  for (let k = intro; k < n; k++) seq.push(k)
-  if (e?.pingpong && seq.length > 2) for (let k = seq.length - 2; k > 0; k--) seq.push(seq[k] as number)
-
-  return seq
-}
-
-/** olay süresi (ms): özel süreler, aksi max(1200, n/fps·1000·tekrar) */
-export function evDuration(id: string): number {
-  switch (id) {
-    case 'kota-devam':
-    case 'disk-dolu':
-    case 'git-catisma':
-      return 2500
-    case 'akis-yarim':
-    case 'gecersiz-istek':
-    case 'arac-cozulemedi':
-    case 'dosya-yok':
-      return 1800
-    case 'kural-engeli':
-      return 1500
-    case 'komut-hata':
-      return 1000
-    case 'kota-devam-yok':
-    case 'sertifika':
-    case 'model-reddi':
-    case 'model-yok':
-    case 'model-gecis':
-    case 'mcp-kopuk':
-    case 'test-kirik':
-    case 'isci-coktu':
-      return 2000
-    case 'baglam-uyari':
-    case 'kota-az':
-    case 'uzun-dusunme':
-      return 180_000
-    case 'handoff-baton':
-    case 'shield-guard':
-      return 2000
-    case 'confetti-party':
-      return 1600
-    case 'radio-call':
-      return 3000
-    case 'iptal':
-      return 1500
-    case 'error-sparks':
-      return 1200
-    case 'baglam-asildi':
-    case 'cikti-siniri':
-      return 2500
-    case 'sunucu-500':
-    case 'derleme-hata':
-    case 'komut-zaman-asimi':
-      return 2000
-    case 'alt-ajan-dustu':
-    case 'cok-buyuk-413':
-      return 2200
-    case 'izin-onay':
-      return 600
-    case 'asiri-yuk-durdu':
-      return 1800
-    case 'toparlandi':
-      return 1400
-    case 'queue-ticket':
-    case 'asiri-yuk-529':
-    case 'hata-serisi':
-      return 60_000
-    case 'zaman-asimi':
-      return 20_000
-    case 'sikistirma':
-      // a real compaction runs 30-140 s; the hook's own end clears it sooner
-      return 150_000
-    case 'ag-kopuk':
-    case 'sonsuz-dongu':
-      return 180_000
-    case 'giris-gerek':
-    case 'kota-haftalik':
-    case 'kota-oturum':
-    case 'kredi-bitti':
-    case 'izin-bekle':
-    case 'soru-bekle':
-    case 'alt-ajan-yok':
-      return 1_800_000
-  }
-  const e = ACTS[id]
-  if (!e) return 1200
-  const n = ACT_STRIPS[e.strip.def]?.n ?? 1
-  const rep = typeof e.body?.count === 'number' ? e.body.count : 1
-
-  return Math.max(1200, Math.round((n / Math.max(1, e.fps)) * 1000 * rep))
-}
+/** olay süresi (ms) */
+export const evDuration = (id: string): number => ACTS[id]?.ms ?? 1200
 
 // ——— anahtar kelime (§3.3-2) ————————————————————————————————————
 
 /** araç adı olan tokenlar: yalnız araç adıyla eşleşir, düzyazıda (açıklama metni) yok sayılır */
 const TOOL_ONLY = new Set([
-  'agent', 'task', 'edit', 'grep', 'glob', 'multiedit', 'notebookedit', 'todowrite', 'webfetch', 'websearch', 'monitor',
-  'listagents', 'sendmessage', 'croncreate', 'schedulewakeup', 'pushnotification', 'senduserfile', 'workflow', 'wrap_up',
-  'start_session', 'update_plan', 'run_in_background', 'find', 'loop', 'done',
+  'agent',
+  'task',
+  'edit',
+  'grep',
+  'glob',
+  'multiedit',
+  'notebookedit',
+  'todowrite',
+  'webfetch',
+  'websearch',
+  'monitor',
+  'listagents',
+  'sendmessage',
+  'croncreate',
+  'schedulewakeup',
+  'pushnotification',
+  'senduserfile',
+  'workflow',
+  'wrap_up',
+  'start_session',
+  'update_plan',
+  'run_in_background',
+  'find',
+  'loop',
+  'done',
 ])
 const WORD = /[0-9a-zçğıöşüâîû]/
 
@@ -338,7 +233,7 @@ const WORD = /[0-9a-zçğıöşüâîû]/
 function hasToken(hay: string, tok: string): boolean {
   let at = hay.indexOf(tok)
   while (at >= 0) {
-    const before = at > 0 ? hay[at - 1] ?? '' : ''
+    const before = at > 0 ? (hay[at - 1] ?? '') : ''
     const after = hay[at + tok.length] ?? ''
     if (!WORD.test(before) && !WORD.test(after)) return true
     at = hay.indexOf(tok, at + 1)
@@ -391,20 +286,13 @@ const PROSE_STEMS: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${B}(?<!geri\\s)(çevir|tercüme)`), 'dictionary-translate'],
 ]
 
-/** en yüksek öncelik; eşitse olasılık ağırlığıyla (tohumlu) */
+/** en yüksek öncelik; eşitlikte tohum seçer (aynı çağrı hep aynı sonucu verir) */
 function byPrio(ids: readonly string[], seed: string): string | undefined {
   let top = -Infinity
   for (const id of ids) top = Math.max(top, ACTS[id]?.prio ?? -Infinity)
   const best = ids.filter(id => (ACTS[id]?.prio ?? -Infinity) === top).sort()
-  if (best.length <= 1) return best[0]
-  const total = best.reduce((a, id) => a + (ACTS[id]?.prob ?? 1), 0)
-  let r = frac(seed) * total
-  for (const id of best) {
-    r -= ACTS[id]?.prob ?? 1
-    if (r < 0) return id
-  }
 
-  return best[best.length - 1]
+  return best[Math.min(best.length - 1, Math.floor(frac(seed) * best.length))]
 }
 
 // ——— araç → etkinlik (§3.4) ————————————————————————————————————
@@ -416,7 +304,8 @@ const RX = {
   doc: /\.(md|txt|docx?|tex|rst|mdx)$/i,
   test: /\b(pytest|jest|vitest|mocha)\b|\b(npm|pnpm|yarn|bun) (run )?test\b|\bcargo test\b|\bgo test\b|\bclaude(\.exe)? plugin test\b/i,
   // ana dal refspec'in kendisi olmalı ('feature/main-fix' değil); 'cat vercel.json' ve '--dry-run' yayın değil
-  deploy: /\bwrangler deploy\b|(^|[;&|]\s*)(npx\s+)?vercel(\s+(deploy|--prod)\b|\s*($|[;&|]))|\bnpm publish\b(?![^;&|]*--dry-run)|\bgit push\b[^;&|]*\s(\S+\s+)?(HEAD:|\+)?(main|master|prod|production)(?=\s|$|[;&|])/i,
+  deploy:
+    /\bwrangler deploy\b|(^|[;&|]\s*)(npx\s+)?vercel(\s+(deploy|--prod)\b|\s*($|[;&|]))|\bnpm publish\b(?![^;&|]*--dry-run)|\bgit push\b[^;&|]*\s(\S+\s+)?(HEAD:|\+)?(main|master|prod|production)(?=\s|$|[;&|])/i,
   git: /\bgit (commit|merge|rebase|checkout -b|switch -c|branch|worktree|push|tag)\b|\bgh pr (create|merge)\b/i,
   tail: /\btail -f\b|Get-Content .* -Wait/i,
   compile: /\b(npm|pnpm|yarn|pip|uv|cargo) (install|i|ci|add|build)\b|\btsc\b|\bnpx .*tsc|\bcargo build\b|\bmake\b|\bdotnet build\b/i,
@@ -446,11 +335,13 @@ const RX = {
   tooLarge: /request_too_large|request too large|image was too large|image (exceeds|is too large)|\b413\b/i,
   http500: /api error:?\s*50\d\b|internal server error|\bapi_error\b/i,
   // bildirim türü (kanca alanı): soru, girdi ya da MCP form isteği
-  askNote: /^(idle_prompt|agent_needs_input|elicitation_dialog|elicitation_url_dialog)$/i,
+  askNote: /^(agent_needs_input|elicitation_dialog|elicitation_url_dialog)$/i,
   // kabukta derleme/tip denetimi komutu: bir aşamanın *başındaki* araç (çıktı değil; 'cat tsc.json' derleme değil)
-  buildHead: /^(?:cargo (build|check|clippy)\b|tsc(\.cmd|\.exe)?(?![\w.-])|(npm|pnpm|yarn|bun) (run )?(build|typecheck|type-check)(?![\w.-])|vite build\b|next build\b|dotnet build\b|msbuild(\.exe)?(?![\w.-])|go (build|vet)\b|gradlew?(\.bat)? (build|assemble|compile\w*)\b|mvnw? (compile|package|install)\b|cmake --build\b|make(\.exe)?(?![\w.-])|claude(\.exe)? plugin validate\b)/i,
+  buildHead:
+    /^(?:cargo (build|check|clippy)\b|tsc(\.cmd|\.exe)?(?![\w.-])|(npm|pnpm|yarn|bun) (run )?(build|typecheck|type-check)(?![\w.-])|vite build\b|next build\b|dotnet build\b|msbuild(\.exe)?(?![\w.-])|go (build|vet)\b|gradlew?(\.bat)? (build|assemble|compile\w*)\b|mvnw? (compile|package|install)\b|cmake --build\b|make(\.exe)?(?![\w.-])|claude(\.exe)? plugin validate\b)/i,
   // derlemeden sonra gelip kendi başına düşmeyen aşamalar (süzgeç, arama, yankı): hata yine derlemenindir
-  buildFollower: /^(grep|egrep|fgrep|rg|findstr|Select-String|sls|tail|head|Select-Object|select|tee|Tee-Object|Out-String|Out-Host|Out-Null|more|less|sort|uniq|wc|echo|Write-Host|Write-Output|printf|true)$/i,
+  buildFollower:
+    /^(grep|egrep|fgrep|rg|findstr|Select-String|sls|tail|head|Select-Object|select|tee|Tee-Object|Out-String|Out-Host|Out-Null|more|less|sort|uniq|wc|echo|Write-Host|Write-Output|printf|true)$/i,
   grepCmd: /\b(grep|egrep|fgrep|rg|findstr|Select-String)\b/i,
   grepFatal: /\b(enoent|eacces|no such file|permission denied|syntax error|invalid option|unrecognized|exit code [2-9]|exit code \d{2,}|timed out)\b/i,
   handoff: /devret|handoff|devir/i,
@@ -551,9 +442,21 @@ function lastOn(trail: readonly ActMark[], now: number, on: (m: ActMark) => bool
   return false
 }
 /** yakın zamanda hata var ve ardından geçen bir test onu silmedi */
-const failedOn = (trail: readonly ActMark[], now: number): boolean => lastOn(trail, now, m => m.f === 1, m => m.s === 'ok')
+const failedOn = (trail: readonly ActMark[], now: number): boolean =>
+  lastOn(
+    trail,
+    now,
+    m => m.f === 1,
+    m => m.s === 'ok',
+  )
 /** denetim sürüyor: son denetim işareti, bulgu raporundan (done) sonra */
-const auditOn = (trail: readonly ActMark[], now: number): boolean => lastOn(trail, now, m => m.s === 'audit' || m.s === 'security', m => m.s === 'done')
+const auditOn = (trail: readonly ActMark[], now: number): boolean =>
+  lastOn(
+    trail,
+    now,
+    m => m.s === 'audit' || m.s === 'security',
+    m => m.s === 'done',
+  )
 
 type Short = { name: string; server?: string; short: string }
 function toolName(tool: string): Short {
@@ -582,7 +485,7 @@ function skillHit(skill: string): Hit | undefined {
   if (has(/remotion|hyperframes|video-use|video-shotcraft/)) return { id: 'film-shoot' }
   if (has(/ai-image-video-studio|flux|ideogram|nano-banana/)) return { id: 'paint-canvas' }
   if (has(/ai-music-and-sound|suno/)) return { id: 'music-compose' }
-  if (has(/doc-coauthoring|docx|makale|paper/)) return { id: 'quill-write' }
+  if (has(/doc-writer|doc-coauthoring|docx|makale|paper/)) return { id: 'quill-write' }
   if (has(/brainstorm|idea-generation/)) return { id: 'idea-bulb' }
   if (has(/data:analyze|statistical-analysis|create-viz|build-dashboard|dataviz/)) return { id: 'chart-grow' }
   if (has(/xlsx/)) return { id: 'spreadsheet-fill' }
@@ -600,8 +503,7 @@ function mcpHit(t: Short): Hit | undefined {
   const server = (t.server ?? '').toLowerCase()
   if (/^(generate_image|image_fill_area|image_generative_expand)$/.test(s)) return { id: 'paint-canvas' }
   if (/^(image_vectorize|draw_svg_image)$/.test(s)) return { id: 'pixel-sketch' }
-  // render bekleme: misir ek katmanı bu işaretle gelir (kural 21)
-  if (/^(video_render|video_create_quick_cut|export_video)$/.test(s)) return { id: 'film-shoot', mark: { s: 'video' } }
+  if (/^(video_render|video_create_quick_cut|export_video)$/.test(s)) return { id: 'film-shoot' }
   if (/^(media_summarize|media_enhance_speech|transcribe)$/.test(s)) return { id: 'headset-listen' }
   if (/^(execute_sql|apply_migration|list_tables)$/.test(s)) return { id: 'database-barrel' }
   if (s === 'update_formulas') return { id: 'abacus-calc' }
@@ -718,7 +620,8 @@ function callHit(f: ToolFacts, trail: readonly ActMark[], seed: string, now: num
     case 'SendUserFile':
       return { id: 'megaphone-announce', force: true }
     case 'AskUserQuestion':
-      return { id: 'coffee-break' }
+      // soru bir iş değil bekleyiştir: kartı actView gösterir, önceki etkinlik saklı kalır
+      return undefined
     case 'ReportFindings':
       // rapor denetimi kapatır (done): ardından gelen okumalar yeniden kod okumadır
       return { id: (f.findings ?? 0) > 0 ? 'checklist-audit_fail' : 'checklist-audit', mark: { s: 'done' }, force: true }
@@ -847,14 +750,6 @@ const TOOL_LOOPS: ReadonlySet<string> = new Set(['izin-bekle', 'soru-bekle', 'si
 /** süresiz bekleme döngüleri: çözülme sinyaline dek sürer, 30 dk sonra uyuklamaya iner (kural 6) */
 const WAIT_LOOPS: ReadonlySet<string> = new Set(['giris-gerek', 'hesap-kilit', 'kota-haftalik', 'kota-oturum', 'kredi-bitti', 'izin-bekle', 'soru-bekle', 'alt-ajan-yok'])
 
-/**
- * Döngü olarak (ActLoop) oynayan her senaryo: süresince ana etkinliğin yerine geçer. Geri kalan olay
- * kayıtları olay katmanında (ev) tek seferlik oynar. Tek seferlik/döngü tablosu bundan üretilir.
- */
-export const LOOP_ACTS: ReadonlySet<string> = new Set([...LOCK_LOOPS, ...API_LOOPS, ...TOOL_LOOPS, ...WAIT_LOOPS, 'baglam-asildi', 'baglam-uyari', 'kota-az', 'uzun-dusunme'])
-/** süresiz bekleme döngüsü mü (TTL yok, 30 dk sonra uyuklama) */
-export const isWaitLoop = (id: string): boolean => WAIT_LOOPS.has(id)
-
 /** Özgün olan genel olanı ve üst engel alt engeli bastırır (katalog kural 4 & #12, #41). */
 const SUPPRESSES: Readonly<Record<string, ReadonlySet<string>>> = {
   'giris-gerek': new Set(['queue-ticket', 'asiri-yuk-529', 'ag-kopuk', 'zaman-asimi']),
@@ -866,8 +761,7 @@ const SUPPRESSES: Readonly<Record<string, ReadonlySet<string>>> = {
   'sonsuz-dongu': new Set(['hata-serisi']),
 }
 
-const isSuppressedBy = (loops: readonly ActLoop[], id: string): boolean =>
-  loops.some(l => l.id !== id && (SUPPRESSES[l.id]?.has(id) ?? false))
+const isSuppressedBy = (loops: readonly ActLoop[], id: string): boolean => loops.some(l => l.id !== id && (SUPPRESSES[l.id]?.has(id) ?? false))
 
 /** Süresi dolmamış en öncelikli döngü (eşitlikte en yeni kazanır; bastırma kuralları uygulanır). */
 export function activeLoop(cur: ActState | undefined, now: number): ActLoop | undefined {
@@ -975,15 +869,7 @@ export function clearLoops(
   const list = state.loops ?? []
   if (list.length === 0) return { state, closed: [] }
   const match = (id: string) =>
-    target === 'all'
-      ? true
-      : target === 'api'
-        ? API_LOOPS.has(id)
-        : target === 'tool'
-          ? TOOL_LOOPS.has(id)
-          : target === 'lock'
-            ? LOCK_LOOPS.has(id)
-            : target.includes(id)
+    target === 'all' ? true : target === 'api' ? API_LOOPS.has(id) : target === 'tool' ? TOOL_LOOPS.has(id) : target === 'lock' ? LOCK_LOOPS.has(id) : target.includes(id)
   const kept: ActLoop[] = []
   const closed: ActLoop[] = []
   for (const l of list) {
@@ -1006,27 +892,6 @@ export function clearLoops(
 }
 
 /**
- * Son izlerde ardışık başarısızlık (f === 1) sayısı eşiğe ulaştı mı (#34). Çağrı izleri (sonucu olmayan,
- * yalnız etkinlik adı taşıyan işaretler) seriyi kesmez; başarısızlık olmayan bir sonuç işareti keser.
- * (Canlı yolda iz her başarıyı yazmadığından seri bellekte de sayılır: register `failStreak`.)
- */
-export function hasConsecutiveFails(trail: readonly ActMark[] | undefined, min = 3): boolean {
-  if (!trail || trail.length < min) return false
-  let streak = 0
-  for (let i = trail.length - 1; i >= 0; i--) {
-    const m = trail[i] as ActMark
-    if (m.f === 1) {
-      streak++
-      if (streak >= min) return true
-    } else if (m.s !== undefined) {
-      break
-    }
-  }
-
-  return false
-}
-
-/**
  * Bir senaryonun TEK SEFERLİK olarak oynarken kullandığı bant (katalog bölüm 2). Katalog bir senaryoya
  * eski bir ana etkinliği ödünç verdiğinde (#29 izin reddi → kalkan) olay kendi bandıyla sıralanır;
  * aynı etkinliğin ana etkinlik önceliği (0.9 çakışma kuralları) değişmez.
@@ -1045,7 +910,10 @@ export function withEv(cur: ActState, ev: string | undefined, now: number, until
   const loop = activeLoop(cur, now)
   if (!exempt && ev !== 'kota-devam-yok' && loop && (ACTS[loop.id]?.prio ?? 0) >= 80 && ePrio < 60) return cur
   if (loop?.id === 'sikistirma' && ev !== 'toparlandi') {
-    const q = (cur.evQ ?? []).filter(x => x.id !== ev).concat({ id: ev, prio: ePrio }).sort((a, b) => b.prio - a.prio)
+    const q = (cur.evQ ?? [])
+      .filter(x => x.id !== ev)
+      .concat({ id: ev, prio: ePrio })
+      .sort((a, b) => b.prio - a.prio)
     return { ...cur, evQ: q.slice(0, 2) }
   }
   const run = cur.ev && now < cur.ev.until ? cur.ev : undefined
@@ -1074,7 +942,19 @@ export function withEv(cur: ActState, ev: string | undefined, now: number, until
  * ve hata fırtınasında (10 sn içinde >= 5 hata) #34 döngüsüne yükseltme (kural 2 & 3).
  */
 /** Araç hatasının tek seferlikleri (#31 genel, #36 derleme, #40 komut zaman aşımı): seri (#34) hepsini kapsar. */
-export const TOOL_ERR_EVS: ReadonlySet<string> = new Set(['error-sparks', 'derleme-hata', 'komut-zaman-asimi', 'komut-hata', 'test-kirik', 'kural-engeli', 'mcp-kopuk', 'dosya-yok', 'disk-dolu', 'git-catisma', 'isci-coktu'])
+export const TOOL_ERR_EVS: ReadonlySet<string> = new Set([
+  'error-sparks',
+  'derleme-hata',
+  'komut-zaman-asimi',
+  'komut-hata',
+  'test-kirik',
+  'kural-engeli',
+  'mcp-kopuk',
+  'dosya-yok',
+  'disk-dolu',
+  'git-catisma',
+  'isci-coktu',
+])
 
 export function pushEvWithRules(
   cur: ActState | undefined,
@@ -1100,7 +980,14 @@ export function pushEvWithRules(
     return state
   }
   if (!opts.bypassCooldown) {
-    const cdMs = evId === 'disk-dolu' ? 300_000 : evId === 'error-sparks' || evId === 'komut-hata' ? 6000 : evId === 'iptal' || evId === 'toparlandi' || evId === 'izin-onay' || evId === 'asiri-yuk-durdu' ? 0 : 8000
+    const cdMs =
+      evId === 'disk-dolu'
+        ? 300_000
+        : evId === 'error-sparks' || evId === 'komut-hata'
+          ? 6000
+          : evId === 'iptal' || evId === 'toparlandi' || evId === 'izin-onay' || evId === 'asiri-yuk-durdu'
+            ? 0
+            : 8000
     const last = state.cd?.[evId]
     if (cdMs > 0 && last !== undefined && now - last < cdMs) return state
   }
@@ -1111,7 +998,18 @@ export function pushEvWithRules(
 }
 
 export type ErrorSignalInput = {
-  source: 'StopFailure' | 'PostToolUseFailure' | 'PermissionDenied' | 'Notification' | 'PreCompact' | 'PostCompact' | 'PermissionRequest' | 'TurnComplete' | 'TurnStep' | 'ToolCall' | 'Cetvel'
+  source:
+    | 'StopFailure'
+    | 'PostToolUseFailure'
+    | 'PermissionDenied'
+    | 'Notification'
+    | 'PreCompact'
+    | 'PostCompact'
+    | 'PermissionRequest'
+    | 'TurnComplete'
+    | 'TurnStep'
+    | 'ToolCall'
+    | 'Cetvel'
   code?: string
   tool?: string
   cmd?: string
@@ -1157,22 +1055,36 @@ export function classifyError(inp: ErrorSignalInput): ErrorClassification | unde
   const api = inp.source === 'StopFailure' || inp.source === 'Notification' || inp.source === 'Cetvel'
   const apiTxt = api ? txt : ''
   const apiCode = api ? inp.code : undefined
-  if (inp.source === 'Notification' && inp.code === 'quota_auto_resume_fired') return { id: 'kota-devam', fault: 'kota-devam', kind: 'ev', prio: 90, bubble: 'Yeniden iş başı!' }
-  if (inp.source === 'Notification' && (inp.code === 'quota_auto_resume_stale' || inp.code === 'quota_auto_resume_disabled')) return { id: 'kota-devam-yok', fault: 'kota-devam-yok', kind: 'ev', prio: 55, bubble: 'Alarm kurulamadı' }
-  if (apiCode === 'account_on_hold' || apiCode === 'oauth_org_not_allowed' || /organization has disabled|account (?:is )?on hold/i.test(apiTxt)) return { id: 'hesap-kilit', fault: 'hesap-kilit', kind: 'loop', prio: 97, global: true, bubble: 'Hesap kilitli' }
-  if (/response above may be incomplete|connection lost mid-response/i.test(apiTxt)) return { id: 'akis-yarim', fault: 'akis-yarim', kind: 'ev', prio: 45, bubble: 'Yanıt yarım kaldı' }
-  if (/ssl certificate verification failed|unable to get local issuer certificate|proxy refused/i.test(apiTxt)) return { id: 'sertifika', fault: 'sertifika', kind: 'ev', prio: 50, bubble: 'Mühür geçersiz' }
-  if (/unable to respond.*usage policy|safeguards flagged|output blocked by content filtering/i.test(apiTxt)) return { id: 'model-reddi', fault: 'model-reddi', kind: 'ev', prio: 58, bubble: 'Bunu yapamam' }
+  if (inp.source === 'Notification' && inp.code === 'quota_auto_resume_fired')
+    return { id: 'kota-devam', fault: 'kota-devam', kind: 'ev', prio: 90, bubble: 'Yeniden iş başı!' }
+  if (inp.source === 'Notification' && (inp.code === 'quota_auto_resume_stale' || inp.code === 'quota_auto_resume_disabled'))
+    return { id: 'kota-devam-yok', fault: 'kota-devam-yok', kind: 'ev', prio: 55, bubble: 'Alarm kurulamadı' }
+  if (apiCode === 'account_on_hold' || apiCode === 'oauth_org_not_allowed' || /organization has disabled|account (?:is )?on hold/i.test(apiTxt))
+    return { id: 'hesap-kilit', fault: 'hesap-kilit', kind: 'loop', prio: 97, global: true, bubble: 'Hesap kilitli' }
+  if (/response above may be incomplete|connection lost mid-response/i.test(apiTxt))
+    return { id: 'akis-yarim', fault: 'akis-yarim', kind: 'ev', prio: 45, bubble: 'Yanıt yarım kaldı' }
+  if (/ssl certificate verification failed|unable to get local issuer certificate|proxy refused/i.test(apiTxt))
+    return { id: 'sertifika', fault: 'sertifika', kind: 'ev', prio: 50, bubble: 'Mühür geçersiz' }
+  if (/unable to respond.*usage policy|safeguards flagged|output blocked by content filtering/i.test(apiTxt))
+    return { id: 'model-reddi', fault: 'model-reddi', kind: 'ev', prio: 58, bubble: 'Bunu yapamam' }
   if (apiCode === 'model_not_found') return { id: 'model-yok', fault: 'model-yok', kind: 'ev', prio: 56, bubble: 'Yanlış kapı' }
-  if (/tool call could not be parsed|tool_call_parse_error/i.test(apiTxt)) return { id: 'arac-cozulemedi', fault: 'arac-cozulemedi', kind: 'ev', prio: 46, bubble: 'Kablo düğüm oldu' }
+  if (/tool call could not be parsed|tool_call_parse_error/i.test(apiTxt))
+    return { id: 'arac-cozulemedi', fault: 'arac-cozulemedi', kind: 'ev', prio: 46, bubble: 'Kablo düğüm oldu' }
   // Dosya/sistem/araç hataları: API hata akışı veya motorun yapısal kodu; sıradan araç çıktısı okunmaz.
-  if (inp.toolCode === 'ENOSPC' || /\bENOSPC\b|no space left|temp filesystem is full/i.test(apiTxt)) return { id: 'disk-dolu', fault: 'disk-dolu', kind: 'ev', prio: 59, bubble: 'Arşiv dolu' }
-  if (inp.hookBlocked || inp.toolCode === 'hook_blocked' || /pretooluse.*(?:blocked|exit (?:code )?2)|blocked by.*hook/i.test(apiTxt)) return { id: 'kural-engeli', fault: 'kural-engeli', kind: 'ev', prio: 47, bubble: 'Kural engelledi' }
-  if ((inp.tool?.startsWith('mcp__') && ['connection_closed', 'tool_disabled', 'tool_not_found'].includes(inp.toolCode ?? '')) || /mcp server.*(?:connection closed|is disabled)|no such tool available/i.test(apiTxt)) return { id: 'mcp-kopuk', fault: 'mcp-kopuk', kind: 'ev', prio: 51, bubble: 'Araç hattı koptu' }
-  if (inp.toolCode === 'ENOENT' || /no such file|\bENOENT\b|file does not exist/i.test(apiTxt)) return { id: 'dosya-yok', fault: 'dosya-yok', kind: 'ev', prio: 44, bubble: 'Raf boş' }
+  if (inp.toolCode === 'ENOSPC' || /\bENOSPC\b|no space left|temp filesystem is full/i.test(apiTxt))
+    return { id: 'disk-dolu', fault: 'disk-dolu', kind: 'ev', prio: 59, bubble: 'Arşiv dolu' }
+  if (inp.hookBlocked || inp.toolCode === 'hook_blocked' || /pretooluse.*(?:blocked|exit (?:code )?2)|blocked by.*hook/i.test(apiTxt))
+    return { id: 'kural-engeli', fault: 'kural-engeli', kind: 'ev', prio: 47, bubble: 'Kural engelledi' }
+  if (
+    (inp.tool?.startsWith('mcp__') && ['connection_closed', 'tool_disabled', 'tool_not_found'].includes(inp.toolCode ?? '')) ||
+    /mcp server.*(?:connection closed|is disabled)|no such tool available/i.test(apiTxt)
+  )
+    return { id: 'mcp-kopuk', fault: 'mcp-kopuk', kind: 'ev', prio: 51, bubble: 'Araç hattı koptu' }
+  if (inp.toolCode === 'ENOENT' || /no such file|\bENOENT\b|file does not exist/i.test(apiTxt))
+    return { id: 'dosya-yok', fault: 'dosya-yok', kind: 'ev', prio: 44, bubble: 'Raf boş' }
   // 3. Kural 11 (#57296 yanlış-pozitif koruması): "prompt is too long" rate_limit maskeli gelse bile bağlam aşımıdır!
   if (RX.ctxOver.test(apiTxt) || (inp.source === 'TurnStep' && inp.code === 'model_context_window_exceeded')) {
-    // her yoldan aynı görünüm: su sebili 2,5 sn taşar (kısa, sınırlı döngü; ardından #19 sıkıştırma beklenir)
+    // her yoldan aynı görünüm: taşma 2,5 sn sürer (kısa, sınırlı döngü; ardından #19 sıkıştırma beklenir)
     return { id: 'baglam-asildi', fault: 'baglam-asildi', kind: 'loop', prio: 68, bubble: 'Taştı!' }
   }
   // 3b. İstek / görsel çok büyük (#16, API 413): özgün olan genel geçersiz isteği bastırır
@@ -1223,16 +1135,13 @@ export function classifyError(inp: ErrorSignalInput): ErrorClassification | unde
   if (apiCode === 'server_error' || RX.http500.test(apiTxt)) {
     return { id: 'sunucu-500', fault: 'sunucu-500', kind: 'ev', prio: 62, bubble: 'Sunucu hata verdi' }
   }
-  // 10. İzin bekleniyor (#27) / Oto-sıkıştırma (#19)
+  // 10. İzin bekleniyor (#27) / Bağlam sıkıştırılıyor (#19)
   if (inp.source === 'PermissionRequest' || (inp.source === 'Notification' && /permission/i.test(inp.code ?? ''))) {
     return { id: 'izin-bekle', fault: 'izin-bekle', kind: 'loop', prio: 85, bubble: 'İzin bekliyor' }
   }
   // #28 kullanıcıdan girdi bekleniyor: yalnız kanca bildirim türüyle (kesin sinyal); izin (#27) üstündür
   if (inp.source === 'Notification' && RX.askNote.test(inp.code ?? '')) {
     return { id: 'soru-bekle', fault: 'soru-bekle', kind: 'loop', prio: 83, bubble: 'Cevabını bekliyorum' }
-  }
-  if (inp.source === 'PreCompact') {
-    return { id: 'sikistirma', fault: 'sikistirma', kind: 'loop', prio: 66, mode: inp.trigger ?? 'auto', bubble: 'Sıkıştırıyor' }
   }
   if (apiCode === 'invalid_request') return { id: 'gecersiz-istek', fault: 'gecersiz-istek', kind: 'ev', prio: 54, bubble: 'Form geri döndü' }
   // 11. Grep çıkış 1 hata değil; genel araç hatası (#31)
@@ -1243,9 +1152,20 @@ export function classifyError(inp: ErrorSignalInput): ErrorClassification | unde
     const shell = inp.tool === 'Bash' || inp.tool === 'PowerShell'
     if (shell && inp.timedOut) return { id: 'komut-zaman-asimi', fault: 'komut-zaman-asimi', kind: 'ev', prio: 57, bubble: 'Komut zaman aştı' }
     const stages = stagesOf(inp.cmd ?? '', inp.tool).map(stageCore)
-    if (shell && readExternal(inp.cmd ?? '') && (inp.exitCode === undefined || inp.exitCode !== 0)) return { id: 'isci-coktu', fault: 'isci-coktu', kind: 'ev', prio: 59, bubble: 'Hat koptu' }
-    if (shell && stages.some(s => RX.test.test(s)) && stages.every(s => RX.test.test(s) || RX.buildHead.test(s) || /^(cd|Set-Location)\b/i.test(s) || RX.buildFollower.test(headOf(s)))) return { id: 'test-kirik', fault: 'test-kirik', kind: 'ev', prio: 53, bubble: 'Test kırıldı' }
-    if (shell && stages.some(s => /^git (?:merge|rebase)\b/i.test(s)) && stages.every(s => /^git (?:merge|rebase)\b/i.test(s) || /^(cd|Set-Location)\b/i.test(s) || RX.buildFollower.test(headOf(s)))) return { id: 'git-catisma', fault: 'git-catisma', kind: 'ev', prio: 49, bubble: 'Dallar düğüm oldu' }
+    if (shell && readExternal(inp.cmd ?? '') && (inp.exitCode === undefined || inp.exitCode !== 0))
+      return { id: 'isci-coktu', fault: 'isci-coktu', kind: 'ev', prio: 59, bubble: 'Hat koptu' }
+    if (
+      shell &&
+      stages.some(s => RX.test.test(s)) &&
+      stages.every(s => RX.test.test(s) || RX.buildHead.test(s) || /^(cd|Set-Location)\b/i.test(s) || RX.buildFollower.test(headOf(s)))
+    )
+      return { id: 'test-kirik', fault: 'test-kirik', kind: 'ev', prio: 53, bubble: 'Test kırıldı' }
+    if (
+      shell &&
+      stages.some(s => /^git (?:merge|rebase)\b/i.test(s)) &&
+      stages.every(s => /^git (?:merge|rebase)\b/i.test(s) || /^(cd|Set-Location)\b/i.test(s) || RX.buildFollower.test(headOf(s)))
+    )
+      return { id: 'git-catisma', fault: 'git-catisma', kind: 'ev', prio: 49, bubble: 'Dallar düğüm oldu' }
     // (tırnak içi metin komut değildir: echo "cargo build" ya da bir commit iletisi derleme sayılmaz)
     if (shell && isBuildCmd(inp.cmd ?? '', inp.tool)) return { id: 'derleme-hata', fault: 'derleme-hata', kind: 'ev', prio: 53, bubble: 'Derleme kırıldı' }
     if (shell && inp.exitCode !== undefined && inp.exitCode !== 0) return { id: 'komut-hata', fault: 'komut-hata', kind: 'ev', prio: 42, bubble: 'Komut durdu' }
@@ -1311,24 +1231,21 @@ export function hireAct(task: string | undefined, agentType: string | undefined,
 // ——— çizim anı görünümü (§3.8) ——————————————————————————————————
 
 const QUIET: ReadonlySet<Activity> = new Set<Activity>(['idle', 'waiting', 'done', 'failed', 'leaving'])
-const HEADISH = new Set(['kafa', 'kafa_govde', 'goz'])
 const HOLD_MS = 60_000
 const COMPILE_MS = 8000
 const COFFEE_MS = 2 * 60_000
 const NAP_MS = 10 * 60_000
-const LONG_JOB_MS = 30 * 60_000
 
 /**
  * Çizim anında bir işçinin etkinlik görünümü: saf ve deterministik (aynı w, ctx → aynı görünüm).
- * Ana etkinlik, olay (süresi içinde), üst yük göstergesi, şapka, ek katman, etiket ve hız.
+ * Figür yalnız işini ve başına geleni anlatır: bağlam depoda, kullanım hakkı sayaçta görünür.
  */
 export function actView(w: Worker, ctx: ActCtx): ActView {
   const now = ctx.now
   const a = w.activity
-  let speed = FATIGUE_SPEED[ctx.fat]
-  const view: ActView = { speed }
+  const view: ActView = {}
   if (a === 'leaving') return view
-  const part = (id: string, at: number): ActPart => ({ id, strip: stripFor(id, ctx.kind), at })
+  const part = (id: string, at: number): ActPart => ({ id, at })
   const st = pruneAct(w.act, now).state
   const ev = st.ev && now >= st.ev.at && now < st.ev.until ? st.ev : undefined
   if (ev) view.ev = { ...part(ev.id, ev.at), until: ev.until }
@@ -1336,9 +1253,6 @@ export function actView(w: Worker, ctx: ActCtx): ActView {
   const wLoop = activeLoop(st, now)
   const gLoop = ctx.globalLoop && (ctx.globalLoop.until === undefined || now < ctx.globalLoop.until) ? ctx.globalLoop : undefined
   const activeGrp = [wLoop, gLoop].filter((x): x is ActLoop => x !== undefined)
-  // Ölçüme bağlı ambiyans: çözülme doğrudan ölçümden gelir, eski bir döngü kopyası kalmaz.
-  if (ctx.isBoss && ctx.ctxPct !== undefined && ctx.ctxPct >= 90) activeGrp.push({ id: 'baglam-uyari', at: w.since })
-  if (ctx.limitPct !== undefined && ctx.limitPct >= 90 && ctx.limitPct < 100) activeGrp.push({ id: 'kota-az', at: w.since })
   if (a === 'thinking' && w.streamAt !== undefined && now - Math.max(w.since, w.streamAt) >= 30_000) activeGrp.push({ id: 'uzun-dusunme', at: w.since + 30_000 })
   const unmasked = activeGrp.filter(l => !isSuppressedBy(activeGrp, l.id))
   const loopPool = unmasked.length > 0 ? unmasked : activeGrp
@@ -1347,36 +1261,12 @@ export function actView(w: Worker, ctx: ActCtx): ActView {
   if (a === 'done' || a === 'failed') return view
 
   let main: ActPart | undefined
-  let over: ActPart | undefined
-  let extra: ActPart[] | undefined
   const busy = !QUIET.has(a)
 
   if (loop) {
-    if (loop.lowAt !== undefined && now >= loop.lowAt) {
-      main = part('nap-zzz', loop.lowAt)
-      view.label = ACT_LABEL['nap-zzz']
-    } else if (loop.id === 'hata-serisi') {
-      main = part('hata-serisi', loop.at)
-      over = part('overheat-sweat', loop.at)
-      view.label = ACT_LABEL['hata-serisi']
-    } else if (loop.id === 'sonsuz-dongu') {
-      main = part('sonsuz-dongu', loop.at)
-      extra = [part('sonsuz-dongu_on', loop.at)]
-      view.label = ACT_LABEL['sonsuz-dongu']
-    } else if (loop.id === 'uzun-dusunme' && now - w.since >= 180_000) {
-      main = part('coffee-break', w.since + 180_000)
-      view.label = ACT_LABEL['uzun-dusunme']
-    } else {
-      main = part(loop.id, loop.at)
-      view.label = ACT_LABEL[loop.id]
-      if (loop.id === 'sikistirma' && loop.mode === 'manual') {
-        speed *= 0.7
-        view.speed = speed
-      }
-    }
-    if (main) view.main = main
-    if (over) view.over = over
-    if (extra) view.extra = extra
+    if (loop.lowAt !== undefined && now >= loop.lowAt) view.main = part('nap-zzz', loop.lowAt)
+    else if (loop.id === 'uzun-dusunme' && now - w.since >= 180_000) view.main = part('coffee-break', w.since + 180_000)
+    else view.main = part(loop.id, loop.at)
 
     return view
   }
@@ -1389,23 +1279,17 @@ export function actView(w: Worker, ctx: ActCtx): ActView {
   const pending = st.next && (st.nextAt ?? -Infinity) >= w.since && !isEvent(st.next) ? st.next : undefined
 
   if (ctx.isBoss) {
-    const pct = ctx.ctxPct
-    if ((pct !== undefined && pct >= 95) || a === 'compacting' || ctx.limitFull) {
-      main = part('nap-zzz', w.since)
-    } else {
-      if (pct !== undefined && pct >= 85) over = part('overheat-sweat', w.since)
-      // ekip çalışırken kendi işi olmayan patron gözetler (düşünürken de araç kullanırken de: aralarında gidip gelmez)
-      if (!own && busy && ctx.teamBusy > 0) main = part(ctx.criticBusy ? 'checklist-audit' : 'binoculars', w.since)
-      if (a === 'waiting') main = part('coffee-break', w.since)
-    }
-  } else {
-    if (a === 'idle' && w.idleSince === undefined) {
-      const quiet = now - w.since
-      if (quiet >= NAP_MS) main = part('nap-zzz', w.since + NAP_MS)
-      else if (quiet >= COFFEE_MS) main = part('coffee-break', w.since + COFFEE_MS)
-    }
-    if (a === 'waiting') main = part('coffee-break', w.since)
-    if (busy && (now - w.joinedAt > LONG_JOB_MS || w.tools >= 150)) over = part('overheat-sweat', w.since)
+    // ekip çalışırken kendi işi olmayan patron gözetler (düşünürken de araç kullanırken de: aralarında gidip gelmez)
+    if (!own && busy && ctx.teamBusy > 0) main = part(ctx.criticBusy ? 'checklist-audit' : 'binoculars', w.since)
+  } else if (a === 'idle' && w.idleSince === undefined) {
+    const quiet = now - w.since
+    if (quiet >= NAP_MS) main = part('nap-zzz', w.since + NAP_MS)
+    else if (quiet >= COFFEE_MS) main = part('coffee-break', w.since + COFFEE_MS)
+  }
+  // beklemenin nedeni görünür: kullanıcıya kart gösterir, yardımcısını ya da arka plan işini masasında bekler
+  if (a === 'waiting') {
+    const b = beklemeOf(w)
+    main = part(b.act, b.at)
   }
   // ön planda 8 sn'yi geçen komut (kural 15): tanındıysa (bekleyen aday bu araçtan) o gösterilir,
   // tanınmadıysa derleme; bu araç act'i doğruladıysa (seen ≥ since) hiçbiri
@@ -1413,158 +1297,76 @@ export function actView(w: Worker, ctx: ActCtx): ActView {
     main = part(pending ?? 'compile-wait', w.since + COMPILE_MS)
   }
 
-  // yorgunluk
-  if (busy && ctx.fat >= 2 && main?.id !== 'nap-zzz') over = part('overheat-sweat', w.since)
-  if (ctx.fat === 3) {
-    const prio = entry(main?.id)?.prio ?? 0
-    if (busy && (!main || prio < 70) && main?.id !== 'nap-zzz') {
-      main = part('overheat-sweat', w.since)
-      over = undefined
-    } else if (!busy && main && main.id !== 'nap-zzz') {
-      main = part('nap-zzz', w.since)
-    }
-  }
-  if (main?.id === 'overheat-sweat') over = undefined
-  if (over) {
-    // kafa ankerli ana etkinlik varken üst gösterge binmez (olay buna bakmaz: bitişi resmi değiştirmesin)
-    if (!(main && HEADISH.has(entry(main.id)?.anchor ?? ''))) view.over = over
-  }
   if (main) view.main = main
-  if (view.main?.id === 'detective-hunt') view.hat = true
-  if (main?.id === 'film-shoot') {
-    const last = (w.trail ?? []).slice(-1)[0]
-    if (last?.s === 'video' && hash(`${w.id}${main.at}`) % 2 === 0) view.extra = [part('film-shoot_misir', main.at)]
-  }
-  // etiket yalnız ana etkinlikten: olay kendi animasyonuyla biter, bitişinde plakayı değiştirip
-  // ikinci bir yeniden çizim istemez (§6.3); beklerken "Seni bekliyor" kalır
-  if (a !== 'waiting' && view.main) {
-    const id = view.main.id
-    view.label = ctx.external && familyOf(id) === 'headset-listen' ? EXTERNAL_LABEL : ACT_LABEL[id]
-  }
 
   return view
 }
 
-// ——— bütçe (§5) ————————————————————————————————————————————
+// ——— hareket ————————————————————————————————————————————————
 
-/** etkinlik defs'i için başlangıç tavanı (karakter seti tipik 24–30 k) */
-export const ACT_CAP = 20_000
-/** gövdedeki bir kullanımın tahmini maliyeti */
-export const ACT_USE_EST = 300
-const STYLE_BASE = '.acb{transform-box:fill-box;transform-origin:50% 100%}'
+type BeklemeTuru = 'izin' | 'soru' | 'plan' | 'yardimci' | 'arka-plan'
+/** Algılamanın isteğe bağlı alanları: beklemenin nedeni ve komutun gerçekten başladığı an. */
+type Ek = { wait?: { kind?: BeklemeTuru; at?: number }; runAt?: number }
 
-function stripSymbol(key: string): string {
-  const s = ACT_STRIPS[key]
-  if (!s) return ''
-  const w = s.n * s.fw
-  const body = s.svg
-    ? `<g shape-rendering="crispEdges">${s.svg}</g>`
-    : `<image href="data:image/png;base64,${s.b64 ?? ''}" width="${w}" height="${s.fh}" style="image-rendering:pixelated"/>`
-
-  return `<symbol id="ac-${key}" viewBox="0 0 ${w} ${s.fh}" width="${w}" height="${s.fh}">${body}</symbol>`
+/** Bekleyen işçinin nedeni, kaydı ve hareketi. Neden bildirilmediyse araçtan, o da yoksa izin sayılır. */
+function beklemeOf(w: Worker): { act: string; h: HareketAdi; at: number } {
+  const b = (w as Worker & Ek).wait
+  const tur = b?.kind ?? (w.tool === 'AskUserQuestion' ? 'soru' : w.tool === 'ExitPlanMode' ? 'plan' : 'izin')
+  const at = b?.at ?? w.since
+  switch (tur) {
+    case 'yardimci':
+      return { act: 'periscope', h: 'bekle', at }
+    case 'arka-plan':
+      return { act: 'security-cam', h: 'bekle', at }
+    case 'izin':
+      return { act: 'izin-bekle', h: 'izin', at }
+    default:
+      return { act: 'soru-bekle', h: tur, at }
+  }
 }
 
-/** bir şeridin tam maliyeti: sembol + o etkinliğin CSS'i */
-export function actCost(strip: string, id: string): number {
-  return stripSymbol(strip).length + (ACT_CSS[id]?.length ?? 0)
+/** Kâğıdı uzatma bu kadar sürer; sonra yardımcısını bekler. */
+const VER_MS = 700
+/** Bu kadar sessiz kalan masa uyuklar. */
+const UYKU_MS = 600_000
+const DURUM_HAREKETI: Readonly<Partial<Record<Activity, HareketAdi>>> = {
+  idle: 'dinlen',
+  writing: 'yaz',
+  answering: 'yaz',
+  reading: 'oku',
+  web: 'ara',
+  running: 'calistir',
+  thinking: 'dusun',
+  planning: 'dusun',
+  compacting: 'dusun',
+  done: 'bitti',
+  failed: 'hata',
+  leaving: 'dur',
 }
-
-/** şerit → etkinlik id'si (CSS'i için) */
-function idOfStrip(strip: string): string {
-  if (ACTS[strip]) return strip
-  for (const e of Object.values(ACTS)) if (e.strip.def === strip || Object.values(e.strip).includes(strip)) return e.id
-
-  return strip
-}
-
-/** olaylara ayrılan pay: tipik bir olay şeridi + kullanımı (ana etkinlikler olaylardan bağımsız planlanır) */
-export const EV_RESERVE = 1600
 
 /**
- * Hangi şeritler gömülür. Önce kalıcı parçalar, olaylardan bağımsız ve `cap − olay payı` içinde: patronun
- * parçaları → ana etkinlikler (öncelik azalan) → üst → mısır/şapka; eşitlikte kullanıcı sayısı azalan, sonra
- * ad (aynı girdi aynı küme: titreme yok). Sonra olaylar (patronunki önce), kalan pay ve ayrılmış payla `cap`
- * içinde. Böylece bir işçinin konfetisi başka bir işçinin prop'unu düşürmez; olaylı ve olaysız resim aynı
- * kalıcı kümeyi taşır (settled anahtar olayla değişmez). Sığmayan düşer (figür normal durumunda).
+ * İşçinin şu anki hareketi, elindeki nesne ve hareketin başladığı an. Sıra: turun kutlaması → kullanıcıyı
+ * bekleme → olay → bitiş ve hata → etkinlik → çıplak durum. Kullanıcıyı bekleyen işçi ne kahve içer ne uyur.
  */
-export function planActs(views: ReadonlyMap<string, ActView>, cap: number): Set<string> {
-  type Cand = { strip: string; id: string; rank: number; prio: number; users: Set<string> }
-  const lasting = new Map<string, Cand>()
-  const events = new Map<string, Cand>()
-  const add = (into: Map<string, Cand>, who: string, p: ActPart | undefined, rank: number) => {
-    if (!p) return
-    const prio = ACTS[p.id]?.prio ?? 0
-    const c = into.get(p.strip)
-    if (c) {
-      c.users.add(who)
-      if (rank < c.rank || (rank === c.rank && prio > c.prio)) {
-        c.rank = rank
-        c.prio = prio
-      }
-    } else {
-      into.set(p.strip, { strip: p.strip, id: p.id, rank, prio, users: new Set([who]) })
-    }
+export function hareketOf(w: Worker, view: ActView, now: number, turBitti?: number): { h: HareketAdi; nesne?: string; at: number } {
+  const a = w.activity
+  const kayit = (p: ActPart): { h: HareketAdi; nesne?: string; at: number } => ({ h: entry(p.id)?.hareket ?? 'dinlen', nesne: entry(p.id)?.nesne, at: p.at })
+  if (turBitti !== undefined && a !== 'waiting' && now >= turBitti && now - turBitti < KUTLAMA_MS) return { h: 'kutla', at: turBitti }
+  if (a === 'waiting') {
+    const b = beklemeOf(w)
+    if (b.h !== 'bekle') return view.main && LOCK_LOOPS.has(view.main.id) && entry(view.main.id)?.hareket === 'izin' ? kayit(view.main) : { h: b.h, at: b.at }
   }
-  for (const [who, v] of views) {
-    const boss = who === 'boss'
-    add(events, who, v.ev, boss ? 0 : 1)
-    add(lasting, who, v.main, boss ? 0 : 2)
-    add(lasting, who, v.over, boss ? 0 : 3)
-    for (const x of v.extra ?? []) add(lasting, who, x, boss ? 0 : 4)
-    if (v.hat) add(lasting, who, { id: 'detective-hunt_sapka', strip: 'detective-hunt_sapka', at: 0 }, boss ? 0 : 4)
-  }
-  // bir şerit hem kalıcı hem olay olarak isteniyorsa kalıcı planda sayılır (olay onu ayrıca istemez)
-  for (const s of lasting.keys()) events.delete(s)
-  const sorted = (m: Map<string, Cand>) => [...m.values()].sort((a, b) => a.rank - b.rank || b.prio - a.prio || b.users.size - a.users.size || (a.strip < b.strip ? -1 : a.strip > b.strip ? 1 : 0))
-  const allowed = new Set<string>()
-  const cssPaid = new Set<string>()
-  let total = STYLE_BASE.length + 16
-  const fill = (order: Cand[], ceiling: number) => {
-    for (const c of order) {
-      const css = cssPaid.has(c.id) ? 0 : ACT_CSS[c.id]?.length ?? 0
-      const cost = stripSymbol(c.strip).length + css + c.users.size * ACT_USE_EST
-      // sığmayan düşer, ondan sonrakiler de: düşenler hep en düşük öncelikliler (monoton, titremesiz)
-      if (total + cost > ceiling) break
-      total += cost
-      allowed.add(c.strip)
-      cssPaid.add(c.id)
-    }
-  }
-  fill(sorted(lasting), cap - Math.min(EV_RESERVE, cap / 4))
-  fill(sorted(events), cap)
+  if (view.ev) return kayit(view.ev)
+  if (a !== 'done' && a !== 'failed' && view.main) return kayit(view.main)
+  if (a === 'waiting') return { h: 'bekle', at: w.since }
+  if (a === 'delegating' || a === 'messaging')
+    return now - w.since < VER_MS ? { h: 'ver', nesne: a === 'messaging' ? 'zarf' : undefined, at: w.since } : { h: a === 'messaging' ? 'yaz' : 'bekle', at: w.since }
 
-  return allowed
+  // durdurulan toplanır: uyuklamaz, içini çeker
+  if (a === 'idle' && w.stopped) return { h: 'ofla', at: w.since }
+  if (a === 'idle' && now - w.since >= UYKU_MS) return { h: 'uyu', at: w.since + UYKU_MS }
+
+  return { h: DURUM_HAREKETI[a] ?? 'dinlen', at: a === 'running' ? ((w as Worker & Ek).runAt ?? w.since) : w.since }
 }
-
-const used = new Map<string, string>()
-
-/** çizimde kullanılan şeridi kaydet (charDefs'teki uses gibi) */
-export function actUse(strip: string, id: string): void {
-  used.set(strip, id)
-}
-
-/** Yalnız kullanılan ∩ izinli şeritlerin <symbol>'leri + tek <style>; kaydı temizler. */
-export function actDefs(allowed: ReadonlySet<string>): string {
-  const keys = [...used.keys()].filter(k => allowed.has(k)).sort()
-  const ids = new Set<string>()
-  for (const k of keys) ids.add(used.get(k) ?? idOfStrip(k))
-  used.clear()
-  if (keys.length === 0) return ''
-  // bir kayıt başka bir etkinliğin gövde hareketini ödünç alabilir (kota-oturum → acb-nap-zzz): onun
-  // @keyframes'i de yazılır, yoksa gövde kıpırdamaz
-  const cssIds = new Set<string>()
-  for (const id of ids) {
-    cssIds.add(id)
-    const borrowed = ACTS[id]?.body?.name.replace(/^acb-/, '')
-    if (borrowed && borrowed !== id && ACT_CSS[borrowed]) cssIds.add(borrowed)
-  }
-  let css = STYLE_BASE
-  for (const id of [...cssIds].sort()) css += ACT_CSS[id] ?? ''
-
-  return keys.map(stripSymbol).join('') + `<style>${css}</style>`
-}
-
-/** etkinlik ailesi (testler ve HUD için): varyantsız ana kayıtlar */
-export const MAIN_ACTS: readonly string[] = Object.values(ACTS)
-  .filter(e => e.role === 'ana')
-  .map(e => e.id)
+/** Tur bitince kutlamanın göründüğü süre (kutla hareketi 1,9 sn, sonra durgun karede kalır). */
+export const KUTLAMA_MS = 4000

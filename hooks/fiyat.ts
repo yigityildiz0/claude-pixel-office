@@ -1,12 +1,12 @@
 // Claude API liste fiyatları: TEK YER. "API'den alsaydın" karşılığı bu tablodan hesaplanır (abonelikte ödenen gerçek
-// ücret değildir). Kaynak: https://platform.claude.com/docs/en/about-claude/pricing, doğrulama tarihi 2026-12-06.
+// ücret değildir). Kaynak: https://platform.claude.com/docs/en/about-claude/pricing, doğrulama tarihi 2026-12-22.
 // Birim: USD / 1 milyon token. Sütunlar: giriş, 5 dk önbellek yazma, 1 saat önbellek yazma, önbellek okuma, çıkış.
 // Fiyat değişirse yalnız bu dosya değişir (tests/ofis.test.tsx fiyat testi tarihi ve değerleri sabitler).
 
 export type Price = { in: number; w5: number; w1: number; r: number; out: number }
 
 export const PRICE_SOURCE = 'platform.claude.com/docs/en/about-claude/pricing'
-export const PRICE_DATE = '2026-12-06'
+export const PRICE_DATE = '2026-12-22'
 
 const P = (inp: number, w5: number, w1: number, r: number, out: number): Price => ({ in: inp, w5, w1, r, out })
 
@@ -18,6 +18,7 @@ export const PRICES: Readonly<Record<string, Price>> = {
   'mythos-5.2': P(8, 10, 16, 0.2, 40),
   'mythos-5.1': P(10, 12.5, 20, 0.25, 50),
   'mythos-5': P(10, 12.5, 20, 1, 50),
+  'opus-5.6': P(4, 5, 8, 0.2, 20),
   'opus-5.5': P(4, 5, 8, 0.2, 20),
   'opus-5': P(5, 6.25, 10, 0.5, 25),
   'opus-4.8': P(5, 6.25, 10, 0.5, 25),
@@ -26,6 +27,7 @@ export const PRICES: Readonly<Record<string, Price>> = {
   'opus-4.5': P(5, 6.25, 10, 0.5, 25),
   'opus-4.1': P(15, 18.75, 30, 1.5, 75),
   'opus-4': P(15, 18.75, 30, 1.5, 75),
+  'sonnet-5.6': P(2, 2.5, 4, 0.1, 10),
   'sonnet-5.5': P(2, 2.5, 4, 0.1, 10),
   'sonnet-5': P(2, 2.5, 4, 0.2, 10),
   'sonnet-4.6': P(3, 3.75, 6, 0.3, 15),

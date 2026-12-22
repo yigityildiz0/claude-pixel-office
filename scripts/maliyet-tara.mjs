@@ -157,8 +157,10 @@ function take(line, chat) {
   const w1 = cc ? num(cc.ephemeral_1h_input_tokens) : 0
   if (!cc || (w5 === 0 && w1 === 0)) w5 = num(u.cache_creation_input_tokens)
   const rec = { t, m: model, i: num(u.input_tokens), o: num(u.output_tokens), w5, w1, r: num(u.cache_read_input_tokens), s: chat }
-  // one request streams in several lines with growing counts: the largest (the last) stands
+  // one request streams in several lines with growing counts: the largest (the last) stands. A branched chat's log
+  // begins with a copy of the first one's lines: the message stays with the chat it was first seen in
   const had = cache.msgs[id]
+  if (had) rec.s = had.s
   if (!had || rec.o >= had.o) {
     cache.msgs[id] = rec
     dirty = true

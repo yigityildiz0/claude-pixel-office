@@ -1,4 +1,4 @@
-// The resource guard (hooks/kaynak.ts, hooks/shared.ts): a mod's files are rotated and capped, what it keeps in
+// The resource guard (hooks/kaynak.ts): a mod's files are rotated and capped, what it keeps in
 // memory is bounded, its background stretches when nobody is there. The same file runs in kota-bandi and piksel-ofis.
 import type { EngineInterface } from 'claude-code'
 import { expect } from 'claude-code/testing'
@@ -27,7 +27,6 @@ import {
   type Entry,
   type SweepRule,
 } from '../hooks/kaynak'
-import { SHARED_RULES, sweepShared } from '../hooks/shared'
 import { test } from './zaman'
 
 const NOW = Date.UTC(2026, 11, 6, 12, 0, 0)
@@ -268,7 +267,7 @@ test('disk: without node nothing is removed, nothing throws, and node is not ask
   resetRemoval()
 })
 
-test('disk: the shared folder keeps at most 60 beat files and 100 settings, a day-old beat and a month-old setting go, the mark and a live chat stay', async () => {
+test('disk: a folder with two rules keeps at most 60 beat files and 100 settings, a day-old beat and a month-old setting go, the mark and a kept file stay', async () => {
   resetRemoval()
   const listing: FakeFile[] = [
     ...Array.from({ length: 200 }, (_, i) => ({ name: `kota-bandi.chat${i}.alive`, size: 13, mtimeMs: NOW - i * 60_000 })),
@@ -277,14 +276,17 @@ test('disk: the shared folder keeps at most 60 beat files and 100 settings, a da
     { name: '.temizlik.json', size: 40, mtimeMs: NOW - 90 * DAY },
   ]
   const { $, calls } = fakeEngine({ listing })
-  const r = await sweepShared($, NOW, 'canli-sohbet')
+  const rules: SweepRule[] = [
+    { match: /^[^.][\w.-]*\.alive$/, maxAgeMs: DAY, keep: 60 },
+    { match: /^[^.][\w.-]*\.json$/, maxAgeMs: 30 * DAY, keep: 100 },
+  ]
+  const r = await sweepIfDue($, DIR, rules, NOW, DAY, new Set(['canli-sohbet.json']))
   // 300 files a call at most: the 140 beats beyond 60 first, then the settings beyond the newest 100
   expect(r?.removed).toBe(300)
   const names = calls.runs.flatMap(a => a.slice(3)).map(p => p.slice(p.lastIndexOf('/') + 1))
   expect(names.length).toBe(300)
   expect(names.every(n => n !== '.temizlik.json' && n !== 'canli-sohbet.json')).toBe(true)
   expect(names.filter(n => n.endsWith('.alive')).length).toBe(140)
-  expect(SHARED_RULES.map(x => x.keep)).toEqual([60, 100])
 })
 test('disk: the health line says files, size and the last cleanup in Turkish and in English', () => {
   expect(sizeText(0)).toBe('0 B')

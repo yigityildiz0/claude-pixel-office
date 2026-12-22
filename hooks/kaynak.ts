@@ -10,7 +10,8 @@ export const MIN = 60 * SEC
 export const HOUR = 60 * MIN
 export const DAY = 24 * HOUR
 
-export type Lang = 'tr' | 'en'
+export type { Lang } from './dil'
+import type { Lang } from './dil'
 
 // ------------------------------------------------------------------ memory: nothing grows without a bound
 

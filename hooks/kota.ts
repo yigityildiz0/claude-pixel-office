@@ -10,7 +10,7 @@
 // Tahmin burada değil: `logic.ts` `forecast()` kendi hızını hesaplar; kota-bandi çalışıyorsa onun paylaşılan
 // `kota-tahmin.json` hızını kullanır (bant ve ofis aynı pencere için aynı şeyi söylesin).
 import type { LimitReading } from '../types'
-import { dil, t } from './dil'
+import { t } from './dil'
 
 export type Pencere = '5s' | 'hafta' | 'alt' | 'harcama' | 'diger'
 export type PencereBilgisi = { pencere: Pencere; alt?: string; ms?: number }
@@ -58,9 +58,6 @@ export function pencereOf(kind: string): PencereBilgisi {
 /** Kullanılan yüzdeden kalan hak (0–100): her yüzeyde kota KALAN olarak okunur. */
 export const kalanPct = (used: number): number => Math.max(0, Math.min(100, 100 - (Number.isFinite(used) ? used : 0)))
 
-/** Pencerenin uzunluğu (ms); bilinmeyende haftalık sayılır (tahmin için). */
-export const pencereMs = (kind: string): number => pencereOf(kind).ms ?? HAFTA_MS
-
 const cap = (w: string): string => w.charAt(0).toUpperCase() + w.slice(1)
 /** 'oauth_apps' → 'Oauth Apps'. */
 export const altGoster = (alt: string): string => alt.split('_').filter(Boolean).map(cap).join(' ')
@@ -80,39 +77,6 @@ export function limitLabel(kind: string): string {
     default:
       return String(kind).replace(/_/g, ' ')
   }
-}
-
-/** Bataryanın hücre etiketi: '5S' / 'HAFTA' / 'FABLE' (EN: '5H' / 'WEEK' / 'FABLE'). */
-export function limitHucre(kind: string): string {
-  const p = pencereOf(kind)
-  const en = dil() === 'en'
-  if (p.pencere === '5s') return en ? '5H' : '5S'
-  if (p.pencere === 'hafta') return en ? 'WEEK' : 'HAFTA'
-  if (p.pencere === 'alt') return altGoster(p.alt as string).toLocaleUpperCase(en ? 'en-US' : 'tr-TR').slice(0, 8)
-  if (p.pencere === 'harcama') return en ? 'SPEND' : 'HARCAMA'
-
-  return String(kind).slice(0, 6).toUpperCase()
-}
-
-/** Kısa etiket (bir hücreye sığan): '5S' / 'H' / 'F' (EN '5H' / 'W' / 'F'). */
-export function limitKisa(kind: string): string {
-  const p = pencereOf(kind)
-  const en = dil() === 'en'
-  if (p.pencere === '5s') return en ? '5H' : '5S'
-  if (p.pencere === 'hafta') return en ? 'W' : 'H'
-  if (p.pencere === 'alt') return altGoster(p.alt as string).charAt(0).toUpperCase()
-
-  return String(kind).charAt(0).toUpperCase()
-}
-
-/** Cetvel anahtarı: five_hour → '5s', seven_day → 'hafta', seven_day_fable → 'alt:fable'. */
-export function cetvelAnahtari(kind: string): string | undefined {
-  const p = pencereOf(kind)
-  if (p.pencere === '5s') return '5s'
-  if (p.pencere === 'hafta') return 'hafta'
-  if (p.pencere === 'alt') return `alt:${p.alt}`
-
-  return undefined
 }
 
 export type PlanSekli = {
@@ -149,9 +113,6 @@ export function planSekli(limits: readonly LimitReading[] | undefined): PlanSekl
 /** Bütün modelleri bağlayan pencereler (kilit, yorgunluk): 5 saat (varsa) ve haftalık. */
 export const genelPencereler = (p: PlanSekli): LimitReading[] => [p.five, p.week].filter((l): l is LimitReading => l !== undefined)
 
-/** En kısa bağlayıcı pencere: 5 saat varsa o, yoksa haftalık, yoksa ilk alt sayaç. */
-export const kisaPencere = (p: PlanSekli): LimitReading | undefined => p.five ?? p.week ?? p.subs[0]
-
 /**
  * Model dışı alt sayaçlar (uygulama, ortak çalışma, ek kullanım…): adı tek parça bir model adı gibi
  * okunmayan ya da bu sözcüklerden biri olan sayaç bir modelin değildir. Liste model adı tutmaz; yalnız
@@ -162,20 +123,3 @@ const MODEL_DISI = /^(?:oauth|apps?|api|cowork|extra|credits?|usage|spend|cost|c
 /** 'fable' → model sayacı; 'oauth_apps' → değil. */
 export const modelSayaciMi = (alt: string): boolean => /^[a-z]+(?:_?\d+(?:_\d+)*)?$/.test(alt) && !MODEL_DISI.test(alt.replace(/_?\d.*$/, ''))
 
-/** Model sayaçlarından en çok kullanılanı (eşitlikte yanıttaki ilk); yoksa undefined. */
-export function enDoluModelSayaci(p: PlanSekli): (LimitReading & { alt: string }) | undefined {
-  let best: (LimitReading & { alt: string }) | undefined
-  for (const s of p.subs) if (modelSayaciMi(s.alt) && (best === undefined || s.pct > best.pct)) best = s
-
-  return best
-}
-
-/**
- * Bataryanın hücreleri (en çok iki): Max'te 5S + HAFTA, Ultra'da HAFTA + (varsa) en çok kullanılan model
- * sayacı. Model dışı sayaçlar (oauth_apps…) bataryaya girmez.
- */
-export function pilHucreleri(p: PlanSekli): LimitReading[] {
-  const all: LimitReading[] = [p.five, p.week, enDoluModelSayaci(p)].filter((l): l is LimitReading => l !== undefined)
-
-  return all.slice(0, 2)
-}

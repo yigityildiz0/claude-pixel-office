@@ -1,59 +1,23 @@
-import { atom, read } from 'claude-code'
 import { expect, mock } from 'claude-code/testing'
 import { test } from './zaman'
-import { dayTotal, ownSpend } from '../hooks/gunluk'
 import { agentsOfConversations, agentsOfProcesses, GONE_KEEP_MS, newTrack, readProcessRows, trackProcesses } from '../hooks/surec'
 import { HOST_SCRIPT } from '../hooks/sahiplik'
 
-import type { ActMark, ActState, Activity, FeedItem, MascotKind, Talk, Worker } from '../types'
-import {
-  ACTS,
-  ACT_LABEL,
-  LOOP_ACTS,
-  evDuration,
-  isWaitLoop,
-  ACT_TRIGGERS,
-  EXTERNAL_LABEL,
-  MAIN_ACTS,
-  actDefs,
-  actUse,
-  actView,
-  activeLoop,
-  applyLoop,
-  applyPick,
-  classifyError,
-  clearLoops,
-  endAct,
-  familyOf,
-  globalLoopOf,
-  hasConsecutiveFails,
-  hireAct,
-  isEvent,
-  keywordAct,
-  pickActivity,
-  planActs,
-  pruneAct,
-  pushEvWithRules,
-  pushMark,
-  settleAct,
-  siblings,
-  stripFor,
-  withEv,
-} from '../hooks/activities'
-import type { ActCtx, ActPick, ActView, ErrorSignalInput, ToolFacts } from '../hooks/activities'
-import { charDefs, charKindOf, drawCharacter, hatCrop } from '../hooks/characters'
-import { ellipsize, textWidth } from '../hooks/props'
-import type { CharKind, CharState } from '../hooks/characters'
-import { hudSvg, useHudTheme } from '../hooks/hud'
-import { DESK_GEOM, MAX_DESKS, fontOu, hintOf, layoutOffice, nextHint, positionAt, route, trackMoves } from '../hooks/layout'
-import type { Box, LayoutHint } from '../hooks/layout'
-import { agentCounts, cmdKind, dayKey, dutyFor, effortLevel, effortWord, fatigue, mascotFor, mascotOf, modelLabel, modelLine, normEffort, numberedName, planOf, readCodexConfig, readExternal, readTool, resolveAddress, settleTitle, siteOf, splitEffort, talkText, thinkKind, titleFor } from '../hooks/logic'
-import { hurried, restOf } from '../hooks/events'
+import type { ActMark, ActState, Activity, FaultCode, MascotKind, Worker } from '../types'
+import { ACTS, ACT_LABEL, evDuration, ACT_TRIGGERS, actView, activeLoop, applyLoop, applyPick, classifyError, clearLoops, endAct, familyOf, globalLoopOf, hireAct, keywordAct, pickActivity, pruneAct, pushEvWithRules, pushMark, settleAct, siblings, withEv } from '../hooks/activities'
+import type { ActCtx, ActPick, ErrorSignalInput, ToolFacts } from '../hooks/activities'
+import { MASKOTLAR, OZEL_AD } from '../hooks/maskotlar'
+import { POZLAR } from '../hooks/maskot-ortak'
+import { maskotOf } from '../hooks/oda-sahne'
+import { type HareketAdi, TEPKI_POZU } from '../hooks/turler'
+import { hudSvg } from '../hooks/hud'
+import { kisaSoz, ozetOf, satir } from '../hooks/kisi'
+import { olcuOf } from '../hooks/panel'
+import { kisalt, yaziEn } from '../hooks/oda-plan'
+import { cmdKind, dutyFor, effortLevel, effortWord, mascotFor, mascotOf, modelLabel, modelLine, normEffort, numberedName, planOf, readCodexConfig, readExternal, readTool, resolveAddress, settleTitle, siteOf, splitEffort, talkText, thinkKind, titleFor } from '../hooks/logic'
 import { CV_FAULT, CV_LOOK, CV_VIA, readSnapshot } from '../hooks/cetvel'
-import { ACT_STRIPS } from '../hooks/activity-data'
 import { EN as SOZLUK } from '../hooks/dil-sozluk'
 import { L, setLang } from '../hooks/dil'
-import { agentCounter, sceneSvg } from '../hooks/scene'
 import { codexAgent, codexAgentId, dayFolders, kadranSession as kadranKey, readRollout, rolloutId } from '../hooks/codex'
 import { PRICES, PRICE_DATE, costOf, parseModel, priceOf } from '../hooks/fiyat'
 import { boundsOf, combine, parseKadranCost, parseScan, usdOf, usdText } from '../hooks/maliyet'
@@ -66,7 +30,7 @@ const PANE = {
   component: 'Pane',
   requestId: 'piksel-ofis',
   props: {
-    title: 'Piksel Ofis',
+    title: 'Claude Ofis',
     isFocused: false,
     bodyColumns: 160,
     placement: 'dock',
@@ -97,6 +61,32 @@ type World = {
   host?: number
   /** what the office wrote to files (path -> text), and how many times the process list was asked */
   seen?: { written: Record<string, string>; procRuns: number }
+}
+
+/** No figure moves by itself: neither a looping strip nor a one-off; every animation of the sheet is off inside the still group. */
+const hareketsiz = (svg: string): boolean => !/animation:|@keyframes/.test(svg)
+/** Etkinliğin odadaki duruşu: karakterin o pozu resimde tanımlıdır. */
+const durus = (maskot: string, etkinlik: string): string => `id="${maskot}-${TEPKI_POZU[ACTS[etkinlik]?.hareket as HareketAdi]?.[0]}"`
+
+/** The office's picture as the pane draws it (v3: the house in section). */
+function resim(workers: readonly Worker[], o: Partial<Parameters<typeof hudSvg>[0]> = {}): ReturnType<typeof hudSvg> {
+  return hudSvg({
+    workers,
+    usage: { ctxPct: 30, ctxTokens: 300_000, ctxWindow: 1_000_000, limits: [], at: N9, history: [30] },
+    turn: { active: true, steps: 1, turns: 1 },
+    now: N9,
+    motion: true,
+    width: 760,
+    fill: 560,
+    ...o,
+  })
+}
+
+/** The people in the pane's list, the boss aside: name, model and work of each as one line. */
+async function kisiler(ui: { findAll: (q: { type: 'Button' | 'Box' }) => Promise<unknown> }): Promise<string[]> {
+  const all = [...((await ui.findAll({ type: 'Button' })) as unknown[]), ...((await ui.findAll({ type: 'Box' })) as unknown[])] as Array<{ key?: string; text?: string }>
+
+  return all.filter(x => /^kisi-(?!boss$)/.test(x.key ?? '')).map(x => x.text ?? '')
 }
 
 /**
@@ -213,26 +203,22 @@ test('the boss reads, hires a worker, and the HUD and tabs show it in plain word
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const hud = await ui.find({ type: 'Svg' })
   const source = String(hud?.props.source)
-  // drawn to the pane's own size less a 40 px margin: 160 cells wide, filling 60 rows
-  expect(hud?.props.width).toBe(1240)
+  // drawn to the pane's own size, the list beside it: 160 cells wide, filling 60 rows
+  expect(hud?.props.width).toBe(olcuOf(160, 60, 1).sahneEn)
   expect(Number(hud?.props.height)).toBeGreaterThanOrEqual(60 * 17 - 64)
   // an image, not the sandboxed frame that reloads from blank on each change
   expect(hud?.props.isInteractive).toBeFalsy()
-  expect(source).toContain('Piksel Ofis')
-  expect(source).toContain('PATRON')
+  expect(source).toContain('Patron')
   // 0.8: a desk carries a title from its work (an Explore that scans logs is a Kâşif), never 'Ajan N'
   expect(source).toContain('Kâşif')
   expect(source).not.toContain('Ajan 1')
-  expect(source).toContain('işe başladı · Logları tara')
-  // a wide pane keeps the feed to its newest line (0.4); older events live in the events list
-  // the feed says what was done, never the raw command
-  // (the newest line here is the hire, above; the command's wording is checked in the tools test)
+  // (what was done is said in words, never as the raw command: the command's wording is checked in the tools test)
   expect(source).not.toContain('npm run build')
 
-  await ui.press({ key: 'tab-ekip' })
-  const row = await ui.find({ key: 'w-a1' })
-  expect(row?.text).toMatch(/■ Kâşif\s+Opus 5\.5/)
-  expect((await ui.find({ key: 'w-boss' }))?.text).toMatch(/Patron/)
+  const row = await ui.find({ key: 'kisi-a1' })
+  expect(row?.text).toMatch(/Kâşif.*Opus 5\.5/)
+  expect(row?.text).toContain('Logları tara')
+  expect((await ui.find({ key: 'kisi-boss' }))?.text).toMatch(/Patron/)
   await ui.unmount()
 })
 
@@ -256,8 +242,11 @@ test('a terminal draws the office as text', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /Bağlam %21/ }))?.text).toMatch(/211k \/ 1\.0M\) · 5 saat %55/)
-  expect((await ui.find({ type: 'Text', text: /^Patron: / }))?.text).toMatch(/Boşta/)
+  expect((await ui.find({ type: 'Text', text: /Bağlam %21/ }))?.text).toMatch(/5 saatlik hak %45 kaldı/)
+  expect((await ui.find({ key: 'kisi-boss' }))?.text).toMatch(/^Patron.*Boşta/)
+  // the tokens behind the percent are in the meters
+  await ui.press({ key: 'tab-sayac' })
+  expect(await ui.find({ type: 'Text', text: /211k \/ 1\.0M/ })).toBeDefined()
   await ui.unmount()
 })
 
@@ -302,22 +291,17 @@ test('a full office of 26 busy workers stays inside the Svg limit at every width
     })
   }
   const usage = { ctxPct: 91, ctxTokens: 910_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 80 }], at: now, history: [10, 30, 55, 91] }
-  const turn = { active: true, steps: 3, turns: 2, prompt: 'Ofisi kur', model: 'claude-opus-5-5', effort: 'high' }
-  const scene = sceneSvg({ workers, usage, turn, now, motion: true })
-  expect(scene.svg.length).toBeLessThan(131_072)
-  expect(scene.svg).toContain('+2 çalışan daha')
-
-  const feed = Array.from({ length: 60 }, (_, i) => ({ t: now - i * 1000, who: `Çalışan ${i % 26}`, color: '#2DD4BF', kind: 'read' as const, text: `okudu · dosya-${i}.ts` }))
-  const stats = { tools: { Read: 40, Bash: 12 }, hired: 26, outTokens: 50_000, inTokens: 900_000, cacheRead: 800_000, sessionStart: now - 3_600_000 }
+  const models = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'gpt-6.1-sol', 'gpt-6-astra', 'gemini-4-argon-high', 'gemini-3-flash', 'glm-5.3', 'deepseek-v4.1-flash', undefined]
+  workers.forEach((w, i) => (w.model = models[i % models.length]))
   for (const width of [340, 600, 1000, 1600, 2400]) {
-    const hud = hudSvg({ workers, feed, usage, turn, stats, now, motion: true, width, fill: 1400 })
+    const hud = resim(workers, { usage, now, width, fill: 1400 })
     expect(hud.svg.length).toBeLessThan(131_072)
     expect(hud.width).toBe(width)
     expect(hud.height).toBeGreaterThan(0)
   }
 })
 
-test('auto compact is set from the pane, shared, and runs once past the threshold', async ($, on) => {
+test('v3: the pane offers no auto compact and the office runs none, with or without the band beside it', async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
   const written: Record<string, string> = {}
@@ -333,7 +317,6 @@ test('auto compact is set from the pane, shared, and runs once past the threshol
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   let compacts = 0
-  // a compaction that ran (a vetoed one, `{ skip }`, holds nothing back now (R20 Y-5): the next look tries again)
   on('session.compact', () => {
     compacts++
     return { messages: [{ role: 'user', text: 'özet', toolUses: [] }] } as never
@@ -342,55 +325,26 @@ test('auto compact is set from the pane, shared, and runs once past the threshol
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // the setting lives under "Ayarlar ▾" since 0.4
   await ui.press({ key: 'settings' })
-  // a new chat starts with auto compact on at 80% (on purpose, as kota-bandi does; README: Varsayılan)
-  expect((await ui.find({ key: 'auto' }))?.props.label).toMatch(/açık · %75/)
-  await ui.press({ key: 'auto' })
-  expect((await ui.find({ key: 'auto' }))?.props.label).toMatch(/kapalı/)
-  // switching it back on keeps the threshold it had
-  await ui.press({ key: 'auto' })
-  expect((await ui.find({ key: 'auto' }))?.props.label).toMatch(/açık · %75/)
-  await ui.press({ key: 'autoDown' })
-  expect((await ui.find({ key: 'auto' }))?.props.label).toMatch(/%70/)
-  // the setting lands in the shared folder, where kota-bandi reads it
-  expect(Object.values(written).some(t => t.includes('"at":70'))).toBe(true)
+  // (the settings are open: their other buttons are there)
+  expect(await ui.find({ key: 'motion' })).toBeDefined()
+  for (const key of ['auto', 'autoDown', 'autoUp', 'compact']) expect(await ui.find({ key })).toBeUndefined()
   await ui.unmount()
 
-  // past the threshold between turns it compacts once, not on every measurement
+  // past where 2.x compacted (75 %): between turns, mid-reply and as the turn ends
   const measure = (percent: number) => $.session.measure({ context: { window: 1_000_000, tokens: percent * 10_000, percent }, rateLimits: [], changed: ['context'] })
   await measure(85)
   await clock.advance(1500)
-  expect(compacts).toBe(1)
-  await measure(86)
-  await clock.advance(1500)
-  expect(compacts).toBe(1)
-  // back under it, then past it again mid-reply: it waits for the turn to end (past the cooldown after a compaction)
-  await measure(50)
-  await clock.advance(180_000)
   await $.turn.start({ turnId: 't-oto', text: 'devam' } as never)
-  await measure(85)
+  await measure(90)
   await clock.advance(1500)
-  expect(compacts).toBe(1)
   await $.turn.complete({ turnId: 't-oto', answer: '', reason: 'answer', isAborted: false, durationMs: 1000 } as never)
-  await clock.advance(2000)
-  expect(compacts).toBe(2)
-  // kota-bandi runs it while its mark is fresh: the office leaves it to the band
-  await measure(50)
   await clock.advance(180_000)
-  // the engine hands the path back in the platform's own spelling
-  const shared = Object.keys(written).find(k => k.includes('claude-auto-compact'))?.replace(/[^\\/]+$/, '')
-  // (another chat's band running says nothing of this chat: its mark is per chat)
-  written[`${shared}kota-bandi.baska-sohbet.alive`] = String(clock.now())
-  await measure(85)
+  await measure(95)
   await clock.advance(1500)
-  expect(compacts).toBe(3)
-  await measure(50)
-  await clock.advance(180_000)
-  written[`${shared}kota-bandi.test-chat.alive`] = String(clock.now())
-  await measure(85)
-  await clock.advance(1500)
-  expect(compacts).toBe(3)
+  expect(compacts).toBe(0)
+  // nothing is left where the band keeps its own settings
+  expect(Object.keys(written).filter(k => k.includes('claude-auto-compact'))).toEqual([])
 })
 
 test('the overview holds its frame while Claude works, then paints the news', async ($, on) => {
@@ -406,7 +360,7 @@ test('the overview holds its frame while Claude works, then paints the news', as
   // a burst of work does not redraw the picture at once
   expect(String((await ui.find({ type: 'Svg' }))?.props.source)).toBe(first)
   await clock.advance(8200)
-  expect(String((await ui.find({ type: 'Svg' }))?.props.source)).toContain('okudu · yeni.ts')
+  expect(String((await ui.find({ type: 'Svg' }))?.props.source)).toContain('yeni.ts')
   await ui.unmount()
 })
 
@@ -416,44 +370,8 @@ test('an idle office draws the same picture seconds apart (the pane must not rep
     { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#FBBF24', seat: -1, activity: 'idle', bubble: 'Kahve molası.', detail: '', tools: 0, tokensOut: 0, since: now - 400_000, joinedAt: now - 99_999 },
   ]
   const usage = { ctxPct: 21, ctxTokens: 211_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 55, resetsAt: new Date(now + 37 * 60_000).toISOString() }], at: now, history: [3, 21] }
-  const turn = { active: false, steps: 0, turns: 0, prompt: '', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: {}, hired: 0, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: now - 3_600_000 }
-  const shown = (at: number) => hudSvg({ workers, feed: [], usage, turn, stats, now: at, motion: true, width: 856, fill: 761 }).svg.replace(/animation:[^;"]*/g, '').replace(/ begin="[^"]*"/g, '')
+  const shown = (at: number) => resim(workers, { usage, turn: { active: false, steps: 0, turns: 0 }, now: at, width: 856, fill: 761 }).svg.replace(/animation:[^;"]*/g, '').replace(/ begin="[^"]*"/g, '')
   expect(shown(now + 7000)).toBe(shown(now))
-})
-
-test('the scoreboard shows today’s cost and this chat’s total together at every width, side by side where they fit', async () => {
-  const now = Date.parse('2026-11-09T12:00:00Z')
-  const workers: Worker[] = [
-    { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#FBBF24', seat: -1, activity: 'thinking', bubble: '', detail: '', tools: 0, tokensOut: 0, since: now - 5000, joinedAt: now - 99_999 },
-  ]
-  const usage = { ctxPct: 21, ctxTokens: 211_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 55 }], usd: 12.4, at: now }
-  const turn = { active: true, steps: 1, turns: 6, prompt: 'Ofisi kur', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: { Read: 4 }, hired: 0, outTokens: 9000, inTokens: 0, cacheRead: 0, sessionStart: now - 3_600_000 }
-  const daily = { day: dayKey(now), usd: 38.1, sessions: 3, at: now }
-  // what is written on the board (not the hover title)
-  const at = (svg: string, word: string) => {
-    const m = new RegExp(`<text x="([\\d.]+)" y="([\\d.]+)"[^>]*>${word.replace('$', '\\$')}</text>`).exec(svg)
-    return m ? { x: Number(m[1]), y: Number(m[2]) } : undefined
-  }
-  for (const [width, fill] of [[340, 900], [420, 900], [700, 1200], [1200, 1100], [2000, 950]] as const) {
-    const svg = hudSvg({ workers, feed: [], usage, turn, stats, now, motion: false, width, fill, daily }).svg.replace(/<title>[^<]*<\/title>/g, '')
-    const today = at(svg, 'BUGÜN')
-    const chat = at(svg, 'BU SOHBET') ?? at(svg, 'SOHBET')
-    expect(today).toBeDefined()
-    expect(chat).toBeDefined()
-    expect(at(svg, '$38.10')).toBeDefined()
-    expect(at(svg, '$12.40')).toBeDefined()
-    if (!today || !chat) continue
-    // side by side (today first) or stacked (today on top, this chat right under it)
-    if (chat.y === today.y) expect(chat.x).toBeGreaterThan(today.x)
-    else {
-      expect(chat.y).toBeGreaterThan(today.y)
-      expect(Math.abs(chat.x - today.x)).toBeLessThan(8)
-    }
-    // a wide board has them in one row
-    if (width === 2000) expect(chat.y).toBe(today.y)
-  }
 })
 
 // —— 0.6: models, mascots, outside workers and talks between the desks ——
@@ -529,35 +447,37 @@ test('models, mascots, duties, outside workers and messages are read the way the
   expect(resolveAddress(office, 'scout')).toBe('a2')
   expect(resolveAddress(office, 'kimse')).toBe('')
 
-  // 0.7: 'flash' is Gemini Flash only inside a Gemini name; other Claude models; an open model is no platform of its own; Antigravity
-  expect(mascotOf('deepseek-v4.1-flash')).toBe('claude')
-  expect(mascotOf('qwen3.8-flash-next')).toBe('claude')
+  // 0.7: 'flash' is Gemini Flash only inside a Gemini name; other Claude models; HARICI by its profile or helper; Antigravity
+  expect(mascotOf('deepseek-v4.1-flash')).toBe('harici')
+  expect(mascotOf('qwen3.8-flash-next')).toBe('harici')
   expect(mascotOf('gemini-3-flash')).toBe('agy')
   expect(mascotOf('claude-fable-5')).toBe('claude')
   expect(mascotOf('claude-fable-5', true)).toBe('boss')
-  expect(mascotFor({ id: 'ext:1', model: 'deepseek-v4.1-flash', via: 'gpt' })).toBe('gpt')
+  expect(mascotFor({ id: 'ext:1', model: 'deepseek-v4.1-flash', via: 'harici' })).toBe('harici')
   // an Antigravity run is the Antigravity mascot whatever model it runs: the model is on its panel
   expect(mascotFor({ id: 'ext:2', model: 'claude-sonnet-4-5', via: 'agy' })).toBe('agy')
   expect(mascotFor({ id: 'ext:3', model: 'claude-opus-5-5', via: 'gpt' })).toBe('gpt')
   expect(mascotFor({ id: 'boss', model: 'gpt-6.1-terra' })).toBe('boss')
-  // a Claude Code loop is the orange worker whatever its model or guess; the Gemini CLI (no platform) reads off its model
+  // a Claude Code loop is Clawd whatever its model or guess; the Gemini CLI (no platform) reads off its model
   expect(mascotFor({ id: 'a1', model: 'gpt-6.1-sol', kind: 'agent' })).toBe('claude')
   expect(mascotFor({ id: 'ext:4', model: 'gemini-3-pro', kind: 'external' })).toBe('agy')
-  // open models read by their brand and version; an unknown model is never a bare dash
-  expect(modelLabel('glm-5.3')).toBe('GLM-5.3')
   expect(modelLabel('deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash')
-  expect(modelLabel(undefined, 'agy')).toBe('model okunuyor')
-  expect(modelLabel('codex')).toBe('Codex')
-  expect(readExternal('codex exec -p work -m deepseek-v4.1-flash "Kodu incele"')).toEqual({ cli: 'codex', profile: 'work', model: 'deepseek-v4.1-flash' })
-  expect(readExternal('codex exec --profile=work -s read-only "x"')).toEqual({ cli: 'codex', profile: 'work', sandbox: 'read' })
-  // a python helper is no outside CLI
-  expect(readExternal('python C:/Araclar/yardimci.py -m glm-5.3 "özetle"')).toBeUndefined()
-  expect(readExternal('cd C:/x && uv run yardimci --model qwen3.8-flash-next')).toBeUndefined()
-  expect(readExternal('cat codex.md')).toBeUndefined()
+  expect(modelLabel('glm-5.3')).toBe('GLM-5.3')
+  expect(modelLabel('qwen3.8-flash-next')).toBe('Qwen 3.8 Flash')
+  expect(modelLabel('mimo-v2-flash')).toBe('MiMo')
+  expect(modelLabel('gemma-4-31b')).toBe('Gemma 4')
+  expect(modelLabel(undefined, 'harici')).toBe(OZEL_AD.uzun)
+  expect(modelLabel('harici')).toBe(OZEL_AD.uzun)
+  expect(readExternal('codex exec -p harici -m deepseek-v4.1-flash "Kodu incele"')).toEqual({ cli: 'codex', profile: 'harici', model: 'deepseek-v4.1-flash' })
+  expect(readExternal('codex exec --profile=harici -s read-only "x"')).toEqual({ cli: 'codex', profile: 'harici', sandbox: 'read' })
+  expect(readExternal('python C:/Araclar/harici_suru.py -m glm-5.3 "özetle"')).toEqual({ cli: 'harici', model: 'glm-5.3' })
+  expect(readExternal('cd C:/x && uv run harici_suru --model qwen3.8-flash-next')).toEqual({ cli: 'harici', model: 'qwen3.8-flash-next' })
+  expect(readExternal('harici_suru.py -m mimo-v2-flash')).toEqual({ cli: 'harici', model: 'mimo-v2-flash' })
+  expect(readExternal('cat harici_suru.py')).toBeUndefined()
   expect(readExternal('agy --model claude-sonnet-4-5 -p "incele"')).toEqual({ cli: 'agy', model: 'claude-sonnet-4-5' })
-  const ext = readTool('Bash', { command: 'codex exec -p work -m gpt-6.1-sol "gizli istem"', description: 'Ara' })
-  expect(ext.bubble).toBe('GPT-6.1 Sol işe koşuldu')
-  expect(JSON.stringify(ext)).not.toMatch(/gizli/)
+  const harici = readTool('Bash', { command: 'codex exec -p harici -m glm-5.3 "gizli istem"', description: 'Ara' })
+  expect(harici.bubble).toBe(`${OZEL_AD.uzun} işe koşuldu`)
+  expect(JSON.stringify(harici)).not.toMatch(/gizli|glm/)
 })
 
 test('a hired worker sits at its desk as its model’s mascot, and the team list names model and duty', async ($, on) => {
@@ -569,12 +489,10 @@ test('a hired worker sits at its desk as its model’s mascot, and the team list
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
   const drawn = String((await ui.find({ type: 'Svg' }))?.props.source)
-  // the orange worker for every Claude model (the boss wears its crown over the same sheet)
-  expect(drawn).toMatch(/id="ch-turuncu-/)
-  expect(drawn).not.toContain('ch-yesil-')
-  expect(drawn).not.toContain('ch-mavi-')
-  await ui.press({ key: 'tab-ekip' })
-  expect((await ui.find({ key: 'w-a1' }))?.text).toMatch(/Denetçi\s+Opus 5\.5/)
+  // one Clawd for every Claude model
+  expect(drawn).toContain('id="claude-')
+  expect(drawn).not.toContain('id="robot-')
+  expect((await ui.find({ key: 'kisi-a1' }))?.text).toMatch(/Denetçi.*Opus 5\.5/)
   await ui.unmount()
 })
 
@@ -588,48 +506,18 @@ test('an outside worker (codex in the shell) takes a desk, and nothing of its co
   await looseTool($).call({ tool: 'Bash', command: 'codex.exe exec -m gpt-6.1-terra -c model_reasoning_effort=high -s read-only "Gizli istem metni: C:/gizli/plan.md"', description: 'Kodu incele' })
   await clock.advance(3500)
   const source = String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('Terra')
-  expect(source).toContain('GPT-6.1 Terra · yüksek · başladı')
-  for (const secret of ['-s read-only', 'read-only', 'Gizli istem', 'C:/gizli', 'plan.md', 'model_reasoning_effort', 'codex.exe']) expect(source).not.toContain(secret)
+  expect(source).toContain('id="codex-')
+  const list = (await kisiler(ui)).join(' | ')
+  expect(list).toMatch(/^Codex.*GPT-6\.1 Terra · yüksek/)
+  for (const secret of ['-s read-only', 'read-only', 'Gizli istem', 'C:/gizli', 'plan.md', 'model_reasoning_effort', 'codex.exe']) expect(source + list).not.toContain(secret)
   await ui.unmount()
 
-  // the shell's background task is gone: the worker has finished and reports back
+  // the shell's background task is gone: the worker has finished
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
   await clock.advance(1200)
   const term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /^■ Dış Uzman/ }))?.text).toMatch(/Dış Uzman\s+GPT-6\.1 Terra · yüksek · /)
-  expect((await term.find({ type: 'Text', text: /Patron → Dış Uzman · Kodu incele/ }))?.text).toMatch(/^✈/)
-  expect((await term.find({ type: 'Text', text: /Dış Uzman → Patron/ }))?.text).toMatch(/İş bitti/)
+  expect((await kisiler(term))[0]).toMatch(/^Codex.*GPT-6\.1 Terra · yüksek.*Bitti/)
   await term.unmount()
-})
-
-test('a message between desks is a talk: delivered it flies, undelivered it says so', async ($, on) => {
-  const clock = mock.clock(on)
-  engine(on)
-
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await $.agent.spawn({ prompt: 'Logları tara', description: 'Logları tara', subagentType: 'Explore' } as never)
-  await clock.advance(1200)
-  const ui = await $.ui.mount(DESK)
-  await looseTool($).call({ tool: 'SendMessage', to: 'Kâşif', summary: 'Testleri de çalıştır', message: 'Testleri de çalıştır, sonra C:/proje/rapor.md yaz' })
-  await $.session.send({ to: 'Kâşif', text: 'Testleri de çalıştır, sonra C:/proje/rapor.md yaz' } as never)
-  // a message is news: the picture shows it within seconds, the paper plane flying
-  await clock.advance(3500)
-  const source = String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('→')
-  expect(source).toContain('<animateMotion')
-  expect(source).not.toContain('rapor.md')
-  await ui.unmount()
-
-  const term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /Patron → Kâşif · Testleri de çalıştır/ }))?.text).toMatch(/^✉/)
-  await term.unmount()
-
-  await $.session.send({ to: 'Yok', text: 'Kimse duymadı' } as never)
-  await clock.advance(1200)
-  const again = await $.ui.mount(TERM)
-  expect((await again.find({ type: 'Text', text: /→ Yok/ }))?.text).toMatch(/ulaşmadı · Kimse duymadı/)
-  await again.unmount()
 })
 
 test('news is painted soon: a hire after the pane opened is drawn within 3.5 seconds', async ($, on) => {
@@ -644,63 +532,8 @@ test('news is painted soon: a hire after the pane opened is drawn within 3.5 sec
   await clock.advance(3500)
   const now = String((await ui.find({ type: 'Svg' }))?.props.source)
   expect(now).not.toBe(first)
-  expect(now).toContain('işe başladı · Sahneyi kur')
+  expect((await kisiler(ui)).join(' | ')).toContain('Sahneyi kur')
   await ui.unmount()
-})
-
-test('an office of 26 workers on 10 models, talking, stays inside the Svg limit at every width', async () => {
-  const now = 1_800_000_000_000
-  const models = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.1-luna', 'gemini-3-pro', 'gemini-3-flash', 'mistral-large', 'claude-opus-4-1']
-  const kinds: Activity[] = ['thinking', 'reading', 'writing', 'running', 'web', 'done', 'idle', 'waiting', 'messaging', 'delegating']
-  const workers: Worker[] = [
-    { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'delegating', bubble: 'Ada, şuna bakar mısın?', detail: '', tools: 3, tokensOut: 100, since: now, joinedAt: now, model: 'claude-opus-5-5', effort: 'xhigh' },
-  ]
-  for (let i = 0; i < 26; i++) {
-    workers.push({
-      id: i % 4 === 3 ? `ext:t${i}` : `agent-${i}`,
-      n: i,
-      name: `Çalışan ${i}`,
-      role: i % 4 === 3 ? 'Dış işçi' : 'Kâşif',
-      task: 'Uzun bir görev açıklaması '.repeat(4),
-      color: '#2DD4BF',
-      seat: i,
-      activity: kinds[i % kinds.length] as Activity,
-      think: 'research',
-      bubble: 'Çok uzun bir konuşma balonu metni burada duruyor ve kesilmeli',
-      detail: 'ayrıntı '.repeat(20),
-      tools: i,
-      tokensOut: 1000 * i,
-      since: now,
-      joinedAt: now - (i % 2 === 0 ? 500 : 60_000),
-      endedAt: i % 7 === 5 ? now - 1000 : undefined,
-      model: models[i % models.length],
-      effort: ['low', 'medium', 'high', 'xhigh', 'max'][i % 5],
-      kind: i % 4 === 3 ? 'external' : 'agent',
-      parentId: i % 5 === 0 ? 'boss' : `agent-${i - (i % 5)}`,
-      duty: (['builder', 'critic', 'evaluator', 'explorer', 'planner', 'general'] as const)[i % 6],
-      idleSince: kinds[i % kinds.length] === 'idle' ? now - 30_000 : undefined,
-    })
-  }
-  const talks: Talk[] = Array.from({ length: 40 }, (_, i) => ({
-    id: `msg:${i}`,
-    t: now - i * 700,
-    from: i % 3 === 0 ? 'boss' : `agent-${i % 26}`,
-    to: i % 5 === 0 ? '' : `agent-${(i + 7) % 26}`,
-    kind: (['order', 'report', 'message'] as const)[i % 3] as Talk['kind'],
-    text: 'Testleri çalıştır ve sonucu bana raporla lütfen',
-    isDelivered: i % 9 !== 0,
-    readAt: i % 2 === 0 ? now - 100 : undefined,
-  }))
-  const feed: FeedItem[] = Array.from({ length: 60 }, (_, i) => ({ t: now - i * 1000, who: `Çalışan ${i % 26}`, whoId: `agent-${i % 26}`, color: '#2DD4BF', kind: i % 2 ? ('talk' as const) : ('ext' as const), text: `GPT Terra · başladı · dosya-${i}`, to: 'Ada', toColor: '#5B8FC7', toId: 'agent-1' }))
-  const usage = { ctxPct: 91, ctxTokens: 910_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 80 }], at: now, history: [10, 30, 55, 91] }
-  const turn = { active: true, steps: 3, turns: 2, prompt: 'Ofisi kur', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: { Read: 40, Bash: 12 }, hired: 26, outTokens: 50_000, inTokens: 900_000, cacheRead: 800_000, sessionStart: now - 3_600_000 }
-  for (const width of [340, 600, 1000, 1600, 2400]) {
-    const args: Parameters<typeof hudSvg>[0] & { talks?: readonly Talk[]; lastFrameAt?: number } = { workers, feed, usage, turn, stats, now, motion: true, width, fill: 1400, talks, lastFrameAt: now - 3000 }
-    const hud = hudSvg(args)
-    expect(hud.svg.length).toBeLessThan(131_072)
-    expect(hud.width).toBe(width)
-  }
 })
 
 test('a teammate rests while it waits, asks for approval at its own desk, and comes back when resumed', { timeoutMs: 30_000 }, async ($, on) => {
@@ -711,7 +544,7 @@ test('a teammate rests while it waits, asks for approval at its own desk, and co
   on('classic.SubagentStop', () => ({}))
   const line = async () => {
     const term = await $.ui.mount(TERM)
-    const text = (await term.find({ type: 'Text', text: /^■ Kâşif/ }))?.text ?? ''
+    const text = `${(await term.find({ key: 'cagri' }))?.text ?? ''} | ${(await kisiler(term)).join(' | ')}`
     await term.unmount()
     return text
   }
@@ -721,20 +554,20 @@ test('a teammate rests while it waits, asks for approval at its own desk, and co
   await clock.advance(1200)
   await $.classic.TeammateIdle({ teammate_name: 'Kâşif', team_name: 'ekip', agent_id: 'a1' })
   await clock.advance(1200)
-  expect(await line()).toMatch(/Mesaj bekliyorum/)
+  expect(await line()).toMatch(/Kâşif.*Boşta/)
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' }, agent_id: 'a1' })
   await clock.advance(1200)
   const asking = await line()
-  expect(asking).toMatch(/Onay bekliyorum: Bash/)
+  // the one who waits for you is called out above the list, with what it asks
+  expect(asking).toMatch(/^Kâşif.*Bash/)
   expect(asking).not.toMatch(/rm -rf/)
   await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a1', agent_transcript_path: '', agent_type: 'Explore', last_assistant_message: 'Loglar temiz.' })
   await clock.advance(1200)
-  const term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /Kâşif → Patron/ }))?.text).toMatch(/Loglar temiz/)
-  await term.unmount()
+  expect(await line()).toMatch(/Kâşif.*Bitti/)
   await $.agent.spawn({ prompt: '', description: 'Logları tara', subagentType: 'Explore', resume: { agentId: 'a1' } } as never)
   await clock.advance(1200)
-  expect(await line()).toMatch(/Yeniden göreve döndüm/)
+  expect(await line()).toMatch(/Kâşif/)
+  expect(await line()).not.toMatch(/Bitti|Boşta/)
 })
 
 // —— 0.7: the office fills the pane, the team walks between desks, the facts live in the office's objects ——
@@ -744,162 +577,40 @@ const crew = (n: number, extra: Partial<Worker> = {}): Worker[] => [
   { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'idle', bubble: '', detail: '', tools: 0, tokensOut: 0, since: T0, joinedAt: T0 - 999_999 },
   ...Array.from({ length: n }, (_, i): Worker => ({ id: `a${i}`, n: i, name: `Ajan ${i + 1}`, role: 'Genel', task: '', color: '#5B8FC7', seat: i, activity: 'reading', bubble: '', detail: '', tools: 0, tokensOut: 0, since: T0, joinedAt: T0 - 100_000 + i * 1000, ...extra })),
 ]
-const MATRIX: Array<[number, number]> = [[1280, 968], [856, 761], [400, 458], [340, 1400], [700, 1100], [1100, 700], [1600, 600], [2400, 1400], [600, 1400], [1920, 1000], [2400, 500], [340, 380]]
-const inBox = (a: Box, z: Box): boolean => a.x >= z.x - 0.5 && a.y >= z.y - 0.5 && a.x + a.w <= z.x + z.w + 0.5 && a.y + a.h <= z.y + z.h + 0.5
-const cross = (a: Box, b: Box): number => Math.min(Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)), Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y)))
-const ON_WALL = new Set(['sign', 'clock', 'scoreboard', 'window0', 'window1', 'window2', 'window3'])
 
-test('the office fills every pane: its zones tile the scene, each object sits in its zone, and the boss desk stands out', async () => {
-  const wrong: string[] = []
-  for (const [W, H] of MATRIX) {
-    for (const n of [0, 1, 3, 6, 12, 24, 26]) {
-      const L = layoutOffice({ workers: crew(n), W, H })
-      const at = `${W}x${H} n=${n}`
-      const z = L.zones
-      const tiles = [z.wall, z.ticker, z.boss, z.floor]
-      const area = tiles.reduce((a, b) => a + b.w * b.h, 0)
-      if (Math.abs(area - L.SW * L.SH) / (L.SW * L.SH) >= 0.005) wrong.push(`${at}: zones do not tile`)
-      for (let i = 0; i < tiles.length; i++) for (let j = i + 1; j < tiles.length; j++) if (cross(tiles[i] as Box, tiles[j] as Box) >= 0.5) wrong.push(`${at}: zones ${i} and ${j} overlap`)
-      if (!inBox(z.glass, z.boss) || !inBox(z.corridor, z.floor)) wrong.push(`${at}: glass or corridor astray`)
-      // 2.1: the live ticker is the pane's foot; every office has its gauge rack
-      if (Math.abs(z.ticker.y + z.ticker.h - L.SH) > 0.5) wrong.push(`${at}: the ticker is not at the foot`)
-      if (!L.objects.gauges) wrong.push(`${at}: no gauge rack`)
-      if (L.objects.calendar) wrong.push(`${at}: a calendar is back`)
-      for (const [id, b] of Object.entries(L.objects)) {
-        // 2.1: the gauge rack is on the wall as a band or a bar, in the boss's room as a cabinet; a narrow
-        // office's whiteboard hangs on its wall's second storey
-        const onWall = ON_WALL.has(id) || (id === 'gauges' && L.gaugeMode !== 'cabinet') || (id === 'whiteboard' && L.topo === 'Tn' && L.SW < 430)
-        const zone = onWall ? z.wall : z.boss
-        if (!b || !inBox(b, zone) || b.w <= 0 || b.h <= 0) wrong.push(`${at}: ${id} outside its zone`)
-        if (b && !ON_WALL.has(id) && cross(b, L.boss.desk) >= 0.5) wrong.push(`${at}: ${id} on the boss desk`)
-      }
-      if (!inBox(L.boss.desk, z.boss)) wrong.push(`${at}: boss desk outside the boss zone`)
-      if (L.boss.desk.w < 1.2 * DESK_GEOM[L.variant].w - 0.01) wrong.push(`${at}: boss desk too small`)
-      for (const c of L.cells) if (!inBox(c.box, z.floor)) wrong.push(`${at}: cell ${c.i} off the floor`)
-      if (L.cells.filter(c => c.kind === 'desk').length !== Math.min(n, MAX_DESKS)) wrong.push(`${at}: desk count`)
-      if (L.cells[L.cells.length - 1]?.kind !== 'coffee') wrong.push(`${at}: the coffee corner is not last`)
-      if (L.hidden !== Math.max(0, n - MAX_DESKS)) wrong.push(`${at}: hidden`)
-      if (L.s >= 0.625 && L.charSize * L.s < 28) wrong.push(`${at}: characters under 28 px`)
-      // walks keep to the walkways: one axis at a time, at most 8 points
-      for (const c of L.cells.filter(c => c.kind === 'desk').slice(0, 3)) {
-        for (const to of [L.door, L.coffee, L.boss.throne]) {
-          const r = route(L, c.seat, to)
-          if (r.length > 8) wrong.push(`${at}: a walk of ${r.length} points`)
-          for (let i = 1; i < r.length; i++) {
-            const p = r[i - 1] as [number, number]
-            const q = r[i] as [number, number]
-            if (Math.abs(p[0] - q[0]) > 0.5 && Math.abs(p[1] - q[1]) > 0.5) wrong.push(`${at}: a diagonal step`)
-          }
-        }
-      }
-    }
-  }
-  expect(wrong).toEqual([])
-  // text never under its pixel floor on screen
-  expect(fontOu(0.75, 10, 6) * 0.75).toBeGreaterThanOrEqual(10)
-  expect(fontOu(2.5, 10, 6)).toBe(6)
-  // the same input lays out the same office
-  const a = layoutOffice({ workers: crew(24), W: 1280, H: 968 })
-  const b = layoutOffice({ workers: crew(24), W: 1280, H: 968 })
-  expect(JSON.stringify({ ...a, seats: [...a.seats], leavers: [...a.leavers] })).toBe(JSON.stringify({ ...b, seats: [...b.seats], leavers: [...b.leavers] }))
-})
-
-test('the team is packed in hire order: when one leaves the rest walk up a desk, staggered, from wherever they are', async () => {
-  const six = crew(6)
-  const L1 = layoutOffice({ workers: six, W: 1280, H: 968 })
-  const st1 = trackMoves(undefined, L1, six, T0, 'p')
-  expect(Object.keys(st1.moves)).toHaveLength(0)
-  const five = six.map(w => (w.id === 'a1' ? { ...w, activity: 'leaving' as const, since: T0 + 1000 } : w))
-  const L2 = layoutOffice({ workers: five, W: 1280, H: 968, hint: hintOf(L1, T0), now: T0 + 1000, spotsPx: { ...st1.spots, ...st1.leaving } })
-  expect(L2.key).toBe(L1.key)
-  const st2 = trackMoves(st1, L2, five, T0 + 1000, 'p')
-  expect(Object.keys(st2.moves).sort()).toEqual(['a2', 'a3', 'a4', 'a5'])
-  ;['a2', 'a3', 'a4', 'a5'].forEach((id, k) => {
-    const m = st2.moves[id]
-    expect(m?.at).toBe(T0 + 1000 + 1200 + 350 * k)
-    expect(m?.dur).toBeGreaterThanOrEqual(900)
-    expect(m?.dur).toBeLessThanOrEqual(4500)
-    expect(m?.kind).toBe('repack')
-  })
-  // no gap where the leaver sat: the desks are the snake's first five cells
-  expect(L2.cells.filter(c => c.kind === 'desk').map(c => c.i)).toEqual([0, 1, 2, 3, 4])
-  // the leaver walks out from its own desk
-  const out = L2.leavers.get('a1')
-  expect(out).toBeDefined()
-  expect(Math.abs((out?.[0] ?? 0) * L2.s - (st1.spots.a1?.[0] ?? -1))).toBeLessThan(0.5)
-  // a new pane size walks nobody
-  expect(Object.keys(trackMoves(st2, L2, five, T0 + 1500, 'q').moves)).toHaveLength(0)
-  // a walk turned round mid-way starts where the walker is
-  const mid = T0 + 1000 + 1200 + 600
-  const four = five.map(w => (w.id === 'a2' ? { ...w, activity: 'leaving' as const, since: mid } : w))
-  const L3 = layoutOffice({ workers: four, W: 1280, H: 968, hint: hintOf(L1, T0), now: mid, spotsPx: { ...st2.spots, ...st2.leaving } })
-  const st3 = trackMoves(st2, L3, four, mid, 'p')
-  const walking = st2.moves.a3
-  expect(walking).toBeDefined()
-  const here = walking ? positionAt(walking, mid) : [0, 0]
-  const from = st3.moves.a3?.pts[0] ?? [-99, -99]
-  expect(Math.hypot((here[0] ?? 0) - from[0], (here[1] ?? 0) - from[1])).toBeLessThan(1)
-  // nobody jumps: 100 ms apart a walker moves at most 12 ou
-  let jump = 0
-  for (let t = mid; t < mid + 14_000; t += 100) {
-    for (const m of Object.values(st3.moves)) {
-      const p = positionAt(m, t)
-      const q = positionAt(m, t + 100)
-      jump = Math.max(jump, Math.hypot(p[0] - q[0], p[1] - q[1]) / L3.s)
-    }
-  }
-  expect(jump).toBeLessThanOrEqual(12)
-  // the boss walks to the whiteboard to plan
-  const planning = six.map(w => (w.id === 'boss' ? { ...w, activity: 'planning' as const } : w))
-  expect(trackMoves(st1, L1, planning, T0 + 500, 'p').moves.boss?.kind).toBe('boss')
-  // a team of 5 and 6 back and forth for 20 s changes the layout at most once
-  for (const [W, H] of MATRIX) {
-    let hint: LayoutHint | undefined
-    let last = ''
-    let changes = 0
-    for (let i = 0; i < 20; i++) {
-      const now = T0 + i * 1000
-      const L = layoutOffice({ workers: crew(i % 2 === 0 ? 5 : 6), W, H, hint, now })
-      const k = `${L.topo}|${L.s}|${L.variant}|${L.cols}`
-      if (last !== '' && k !== last) changes++
-      last = k
-      hint = nextHint(hint, L, now)
-    }
-    expect(changes).toBeLessThanOrEqual(1)
-  }
-})
-
-test('the pane is not repainted while the team walks or a plane flies; a new talk repaints it', async ($, on) => {
+test('the pane is not repainted while the team walks; one who waits for you repaints it', async ($, on) => {
   const clock = mock.clock(on)
   engine(on, {}, true)
   on('classic.SubagentStop', () => ({}))
+  ;(on as unknown as (event: string, hook: () => unknown) => void)('classic.PermissionRequest', () => ({}))
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
   const src = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
   for (let i = 1; i <= 20; i++) await $.agent.spawn({ prompt: `Görev ${i}`, description: `Görev ${i}`, subagentType: 'general-purpose' } as never)
-  await clock.advance(12_000)
+  // (3.1: patron gelenleri kapıda karşılar; tören ve son yerleşme karesi bitsin)
+  await clock.advance(24_000)
   await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a1', agent_transcript_path: '', agent_type: 'general-purpose', last_assistant_message: 'Bitti.' })
-  // its report flies back; 7 s later it packs up and leaves (a short goodbye), and the 19 behind it walk up a desk
+  // it is done, a little later it leaves; nobody else moves
   const seen: string[] = []
   for (let s = 0; s < 75; s++) {
     await clock.advance(1000)
     seen.push(await src())
   }
   const changes = seen.filter((x, i) => i > 0 && x !== seen[i - 1]).length
-  // the report, the leaving, at most one more as it walks out of the door; never the walks themselves
+  // the end, the leaving, at most one more as it is out of the door; never the walk itself
   expect(changes).toBeGreaterThanOrEqual(2)
   expect(changes).toBeLessThanOrEqual(4)
   const before = await src()
-  await looseTool($).call({ tool: 'SendMessage', to: 'Asistan 2', summary: 'Sıradaki işe geç', message: 'Sıradaki işe geç' })
-  await $.session.send({ to: 'Asistan 2', text: 'Sıradaki işe geç' } as never)
+  await ($.classic as unknown as Record<string, (e: unknown) => Promise<unknown>>).PermissionRequest?.({ hook_event_name: 'PermissionRequest', agent_id: 'a2', tool_name: 'Bash', tool_input: {} })
   await clock.advance(3500)
   expect(await src()).not.toBe(before)
+  expect(String((await ui.find({ type: 'Svg' }))?.props.alt)).toMatch(/bekliyor/)
   await ui.unmount()
 })
 
-test('the office tells it all: desk card, model panel, monitor, water cooler, battery and scoreboard, and never a raw command', async ($, on) => {
+test('the pane tells it all: who, on what model, at what, the context and what is left, and never a raw command', async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
 
@@ -912,14 +623,17 @@ test('the office tells it all: desk card, model panel, monitor, water cooler, ba
   const ui = await $.ui.mount(DESK)
   const source = String((await ui.find({ type: 'Svg' }))?.props.source)
   expect(source).toContain('Denetçi')
-  expect(source).toContain('Opus 5.5')
-  expect(source).toContain('app.tsx')
-  // the context in the water cooler, what is left of the 5-hour limit (55 % used) in the battery
-  expect(source).toContain('%21')
-  expect(source).toContain('%45')
-  expect(source).toContain('TUR')
-  expect(source).not.toContain('C:/proje')
-  expect(source).not.toContain('npm run build')
+  const list = (await kisiler(ui)).join(' | ')
+  expect(list).toMatch(/Denetçi.*Opus 5\.5/)
+  expect(list).toContain('app.tsx')
+  // the context, and what is left of the 5-hour limit (55 % used), on the line under the list
+  const foot = String((await ui.find({ key: 'alt' }))?.text)
+  expect(foot).toContain('%21')
+  expect(foot).toContain('%45')
+  for (const shown of [source, list, foot]) {
+    expect(shown).not.toContain('C:/proje')
+    expect(shown).not.toContain('npm run build')
+  }
   await ui.unmount()
 
   // a command reads as one white-listed word, never its arguments
@@ -935,87 +649,42 @@ test('the office tells it all: desk card, model panel, monitor, water cooler, ba
   expect(readTool('WebFetch', { url: 'https://github.com/x/y' }).screen).toEqual({ kind: 'site', label: 'GitHub', site: 'github' })
   expect(readTool('Glob', { pattern: 'C:/proje/**/*.ts' }).screen.label).toBe('*.ts')
   expect(planOf({ todos: [{ status: 'completed' }, { status: 'in_progress' }, { status: 'pending' }] })).toEqual({ done: 1, total: 3 })
-  // the lower the allowance, the more tired the office
-  expect(fatigue({ limits: [{ kind: 'five_hour', pct: 55 }] }, T0)).toBe(0)
-  expect(fatigue({ limits: [{ kind: 'five_hour', pct: 65 }] }, T0)).toBe(1)
-  expect(fatigue({ limits: [{ kind: 'five_hour', pct: 30 }, { kind: 'seven_day', pct: 85 }] }, T0)).toBe(2)
-  expect(fatigue({ limits: [{ kind: 'five_hour', pct: 95 }] }, T0)).toBe(3)
 })
 
-test('character sheets fit their budget: every kind keeps its idle and every reference finds its symbol', async () => {
-  const kinds: CharKind[] = ['turuncu', 'yesil', 'mavi']
-  const states: CharState[] = ['idle', 'work', 'walk']
-  charDefs()
-  let drawn = ''
-  for (const k of kinds) for (const s of states) drawn += drawCharacter(k, s, 10, 40, 46)
-  const defs = charDefs(20_000)
-  for (const k of kinds) expect(defs).toContain(`id="ch-${k}-idle"`)
-  const ids = new Set([...defs.matchAll(/id="(ch-[^"]+)"/g)].map(m => m[1]))
-  const refs = [...(drawn + defs).matchAll(/href="#(ch-[^"]+)"/g)].map(m => m[1] as string)
-  expect(refs.filter(r => !ids.has(r))).toEqual([])
-  expect(defs.length).toBeLessThanOrEqual(20_000 + kinds.length * 1200)
-  const map: Array<[MascotKind, CharKind]> = [['boss', 'turuncu'], ['claude', 'turuncu'], ['gpt', 'yesil'], ['agy', 'mavi']]
-  for (const [m, c] of map) expect(charKindOf(m)).toBe(c)
+test('every character has a drawing for every pose, and each platform sits as its own character', () => {
+  for (const [ad, m] of Object.entries(MASKOTLAR)) for (const p of POZLAR) expect([ad, p, m.ciz(p).p.some(Boolean)]).toEqual([ad, p, true])
+  const map: Array<[Partial<Worker>, string]> = [[{ id: 'boss' }, 'claude'], [{}, 'claude'], [{ via: 'gpt' }, 'codex'], [{ via: 'agy' }, 'yildiz'], [{ via: 'harici' }, 'gezegen']]
+  for (const [o, c] of map) expect(maskotOf(worker9(o))).toBe(c)
 })
 
-test('a Codex run on a profile sits as the Codex mascot whatever its model, an Antigravity run is the Antigravity mascot with its badge and its model on the panel, and other flash models are not Gemini', async ($, on) => {
+test('HARICI sits as itself whatever its model, an Antigravity run is the Antigravity mascot with its badge and its model on the panel, and other flash models are not Gemini', async ($, on) => {
   const clock = mock.clock(on)
   engine(on, { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bg-dis' })
-  on('session.receive', (_, e) => ({ text: e.text }))
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
-  await looseTool($).call({ tool: 'Bash', command: 'codex exec -p work -m deepseek-v4.1-flash "Gizli istem metni"', description: 'Kodu incele' })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -p harici -m deepseek-v4.1-flash "Gizli istem metni"', description: 'Kodu incele' })
   await looseTool($).call({ tool: 'Bash', command: 'agy --model claude-sonnet-4-5 --print "Gizli istem metni"', description: 'İkinci görüş' })
   await clock.advance(3500)
   const source = String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('id="ch-yesil-')
-  expect(source).toContain('ch-mavi-')
-  expect(source).toContain('pk-agy')
+  expect(source).toContain('id="gezegen-')
+  expect(source).toContain('id="yildiz-')
   expect(source).not.toContain('Gizli istem')
   await ui.unmount()
   const term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /^■ Dış Uzman\s/ }))?.text).toMatch(/DeepSeek V4\.1 Flash/)
-  expect((await term.find({ type: 'Text', text: /^■ Dış Uzman 2/ }))?.text).toMatch(/Sonnet 4\.5 · Antigravity/)
+  const rows = await kisiler(term)
+  expect(rows.some(r => r.startsWith(OZEL_AD.kisa) && /DeepSeek V4\.1 Flash/.test(r))).toBe(true)
+  expect(rows.some(r => /^Antigravity.*Sonnet 4\.5 · Antigravity/.test(r))).toBe(true)
   await term.unmount()
-  // another session's message comes in from outside the office, its path cut to a file name
-  await $.session.receive({ origin: { kind: 'peer' }, text: 'Rapor hazır mı? C:/gizli/yol.md' })
-  await clock.advance(1200)
-  const inbox = await $.ui.mount(TERM)
-  expect((await inbox.find({ type: 'Text', text: /Dışarıdan → Patron/ }))?.text).toMatch(/^✉ Dışarıdan → Patron · Rapor hazır mı\? yol\.md/)
-  await inbox.unmount()
+
   expect(mascotOf('qwen3.8-flash-next')).not.toBe('agy')
   expect(modelLabel('deepseek-v4.1-flash')).not.toMatch(/Gemini/)
 })
 
-test('when people leave, the grid is rebuilt for those who stay once the hold is over: no row of ready desks between them and the coffee', async () => {
-  const nine = crew(9)
-  const W = 1700
-  const H = 1000
-  const L1 = layoutOffice({ workers: nine, W, H, now: T0 })
-  const h1 = hintOf(L1, T0)
-  const six = nine.filter(w => !['a1', 'a4', 'a6'].includes(w.id))
-  const cells = (L: ReturnType<typeof layoutOffice>) => L.cols * L.rows
-  // within the hold the grid stays (no relayout while the leavers are still walking out)
-  const held = layoutOffice({ workers: six, W, H, hint: h1, now: T0 + 5000 })
-  expect(held.key).toBe(L1.key)
-  // after it the grid fits the six: the same scale and desks, fewer cells, the desks the snake's first six
-  const later = layoutOffice({ workers: six, W, H, hint: h1, now: T0 + 25_000 })
-  expect(later.s).toBe(L1.s)
-  expect(later.variant).toBe(L1.variant)
-  expect(cells(later)).toBeLessThan(cells(L1))
-  expect(later.cells.filter(c => c.kind === 'desk').map(c => c.i)).toEqual([0, 1, 2, 3, 4, 5])
-  expect(later.cells.filter(c => c.kind === 'free').length).toBeLessThanOrEqual(Math.max(1, Math.ceil(6 / 4)))
-  // and a roomy grid draws its desks (and people) larger, the boss still the largest figure
-  expect(later.deskScale).toBeGreaterThanOrEqual(1)
-  expect(Math.abs(later.charSize - DESK_GEOM[later.variant].charSize * later.deskScale)).toBeLessThan(0.01)
-  expect(later.bossSize).toBeGreaterThan(later.charSize)
-})
-
 // —— 0.8: whole model names with their effort, titles instead of numbers, workflow agents and their outside workers ——
 
-test('every model the three CLIs offer reads with its version and its effort; the mascot is the platform’s', async () => {
+test('every model the three CLIs and HARICI offer reads with its version and its effort; the mascot is the platform’s', async () => {
   const cases: Array<[string, string, MascotKind, string | undefined]> = [
     // Claude Code
     ['claude-opus-5-5', 'Opus 5.5', 'claude', undefined],
@@ -1035,10 +704,10 @@ test('every model the three CLIs offer reads with its version and its effort; th
     ['claude-opus-5-5-medium', 'Opus 5.5', 'claude', 'medium'],
     ['claude-sonnet-5-5-low', 'Sonnet 5.5', 'claude', 'low'],
     ['gpt-oss-120b', 'GPT-OSS 120B', 'gpt', undefined],
-    // an open model run through a CLI: brand and version, the effort after a colon leaves the name
-    ['glm-5.3', 'GLM-5.3', 'claude', undefined],
-    ['deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 'claude', undefined],
-    ['glm-5.3:high', 'GLM-5.3', 'claude', 'high'],
+    // HARICI
+    ['glm-5.3', 'GLM-5.3', 'harici', undefined],
+    ['deepseek-v4.1-flash', 'DeepSeek V4.1 Flash', 'harici', undefined],
+    ['glm-5.3:high', 'GLM-5.3', 'harici', 'high'],
   ]
   for (const [id, label, mascot, effort] of cases) {
     expect(modelLabel(id)).toBe(label)
@@ -1046,7 +715,7 @@ test('every model the three CLIs offer reads with its version and its effort; th
     expect(splitEffort(id).effort).toBe(effort)
   }
   expect(modelLabel('gpt-6.1-sol')).not.toBe(modelLabel('gpt-6-sol'))
-  expect(mascotFor({ id: 'ext:x', model: 'glm-5.3', via: 'gpt' })).toBe('gpt')
+  expect(mascotFor({ id: 'ext:x', model: 'glm-5.3', via: 'harici' })).toBe('harici')
   // a model not known yet: never a bare dash, and the look of the family it is guessed to be
   expect(modelLabel(undefined)).toBe('model okunuyor')
   expect(mascotFor({ id: 'wf-1', guess: 'gpt-6-sol' })).toBe('claude')
@@ -1076,24 +745,31 @@ test('every model the three CLIs offer reads with its version and its effort; th
   expect(modelLine(undefined, undefined)).toBe('model okunuyor')
 })
 
-test('outside CLIs are read in every form they are run in: quoted efforts, agy suffixes, colon efforts, profiles, wrappers', async () => {
+test('outside CLIs are read in every form they are run in: quoted efforts, agy suffixes, HARICI swarms, the dated helper, wrappers', async () => {
   expect(readExternal('codex exec -m gpt-6.1-sol -c model_reasoning_effort="ultra" "x"')).toEqual({ cli: 'codex', model: 'gpt-6.1-sol', effort: 'ultra' })
   expect(readExternal(`codex exec -c 'model_reasoning_effort="high"' -m gpt-6-astra x`)).toEqual({ cli: 'codex', model: 'gpt-6-astra', effort: 'high' })
   expect(readExternal('codex exec -c model="gpt-6-luna" x')).toEqual({ cli: 'codex', model: 'gpt-6-luna' })
-  expect(readExternal('codex -p work exec "x"')).toEqual({ cli: 'codex', profile: 'work' })
-  expect(readExternal('codex exec -p work -m glm-5.3 -c model_reasoning_effort=high -s workspace-write -C tmp --skip-git-repo-check -o o.txt "brief"')).toEqual({ cli: 'codex', profile: 'work', model: 'glm-5.3', effort: 'high', sandbox: 'write' })
-  // not a job: codex's own housekeeping, a python script
+  expect(readExternal('codex -p harici exec "x"')).toEqual({ cli: 'codex', profile: 'harici' })
+  expect(readExternal('codex exec -p harici -m glm-5.3 -c model_reasoning_effort=high -s workspace-write -C tmp --skip-git-repo-check -o o.txt "brief"')).toEqual({ cli: 'codex', profile: 'harici', model: 'glm-5.3', effort: 'high', sandbox: 'write' })
+  // not a job: codex's own housekeeping, the helper's chores
   expect(readExternal('codex login')).toBeUndefined()
-  expect(readExternal('python -I scripts/yardimci.py kontrol')).toBeUndefined()
+  expect(readExternal('python -I scripts/2026-11-08_claude_harici_suru.py kontrol')).toBeUndefined()
   expect(readExternal('timeout 900 agy -p "brief" --model gemini-3.8-flash-high --mode plan --output-format json')).toEqual({ cli: 'agy', model: 'gemini-3.8-flash', effort: 'high', sandbox: 'read' })
   expect(readExternal(String.raw`%LOCALAPPDATA%\agy\bin\agy.exe -p "x" --model claude-opus-5-5-medium`)).toEqual({ cli: 'agy', model: 'claude-opus-5-5', effort: 'medium' })
   expect(readExternal('bash -c "agy -p x --model gemini-4-argon-low"')).toEqual({ cli: 'agy', model: 'gemini-4-argon', effort: 'low' })
-  // an effort after a colon, a Turkish effort word
-  expect(readExternal('codex exec --model glm-5.3:high "x"')).toEqual({ cli: 'codex', model: 'glm-5.3', effort: 'high' })
-  expect(readExternal('codex exec --model deepseek-v4.1-flash --efor kapali "x"')).toEqual({ cli: 'codex', model: 'deepseek-v4.1-flash', effort: 'off' })
-  expect(readExternal('cat codex_notlari.md')).toBeUndefined()
+  expect(readExternal('python -I scripts/2026-11-08_claude_harici_suru.py --veri genel --model glm-5.3:high,deepseek-v4.1-flash:high --istem a.txt')).toEqual({
+    cli: 'harici',
+    model: 'glm-5.3',
+    effort: 'high',
+    models: [
+      { model: 'glm-5.3', effort: 'high' },
+      { model: 'deepseek-v4.1-flash', effort: 'high' },
+    ],
+  })
+  expect(readExternal('python -I C:/Araclar/2026-11-08_claude_harici_suru.py --model deepseek-v4.1-flash --efor kapali --istem a.txt')).toEqual({ cli: 'harici', model: 'deepseek-v4.1-flash', effort: 'off' })
+  expect(readExternal('cat 2026-11-08_claude_harici_suru.py')).toBeUndefined()
   expect(readCodexConfig('# yorum\nmodel = "gpt-6.1-terra"\nmodel_reasoning_effort = "medium"\n[profiles.x]\nmodel = "gpt-6-sol"\n')).toEqual({ model: 'gpt-6.1-terra', effort: 'medium' })
-  expect(readCodexConfig('model = "glm-5.3"\nmodel_provider = "ozel"\nmodel_reasoning_effort = "high"\n')).toEqual({ model: 'glm-5.3', effort: 'high' })
+  expect(readCodexConfig('model = "glm-5.3"\nmodel_provider = "harici"\nmodel_reasoning_effort = "high"\n')).toEqual({ model: 'glm-5.3', effort: 'high' })
 })
 
 test('a desk is titled by what its worker is given and does, held steady, numbered when it repeats', async () => {
@@ -1139,36 +815,35 @@ test('a workflow’s agents sit as what they run on, their own CLIs take desks u
   await looseTool($).call({ tool: 'Workflow', script: "export const meta = { name: 'x', description: 'y', phases: [] }\nawait agent('a', { model: 'claude-sonnet-5-5', effort: 'high' })\nawait agent('b', { model: 'claude-sonnet-5-5', effort: 'high' })" })
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'wf-1' })
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'wf-2' })
-  // inside the workflow agents: an agy and two codex runs from the shell
+  // inside the workflow agents: an agy, a codex and an HARICI swarm run from the shell
   await looseTool($).call({ tool: 'Bash', command: 'timeout 900 agy -p "brief" --model gemini-3.8-flash-high --mode plan', description: 'Gemini görüşü', agentId: 'wf-1' })
   await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-sol -c model_reasoning_effort=high -s read-only "x"', description: 'Sol incelemesi', agentId: 'wf-2' })
-  await looseTool($).call({ tool: 'Bash', command: 'codex exec --model glm-5.3:high "y"', description: 'İkinci görüş', agentId: 'wf-2' })
+  await looseTool($).call({ tool: 'Bash', command: 'python -I scripts/2026-11-08_claude_harici_suru.py --veri genel --model glm-5.3:high,deepseek-v4.1-flash:high --istem a.txt', description: 'HARICI sürüsü', agentId: 'wf-2' })
   await clock.advance(1200)
 
-  const term = await $.ui.mount(TERM)
-  const rows = (await term.findAll({ type: 'Text', text: /^■ / })).map(r => r.text ?? '')
-  // two workflow agents, one agy, two codex desks: five at work
-  expect(rows).toHaveLength(5)
+  const rows = await teamRows($)
+  // two workflow agents, one agy, one codex, two HARICI desks: six at work
+  expect(rows).toHaveLength(6)
   expect(rows.filter(r => /Sonnet 5\.5 · yüksek/.test(r))).toHaveLength(2)
-  expect(rows.some(r => /Gemini 3\.8 Flash · yüksek · Antigravity/.test(r))).toBe(true)
+  expect(rows.some(r => /Gemini 3\.8 Flash · yüksek/.test(r))).toBe(true)
   expect(rows.some(r => /GPT-6\.1 Sol · yüksek/.test(r))).toBe(true)
   expect(rows.some(r => /GLM-5\.3 · yüksek/.test(r))).toBe(true)
-  for (const r of rows) expect(r).not.toMatch(/Ajan \d|#\d|model okunuyor|^■ \S+(?: \S+)?\s+—/)
-  // each outside run reports to the workflow agent that started it
-  expect((await term.find({ type: 'Text', text: /Yedek Patron 2 → Dış Uzman 3 · İkinci görüş/ }))?.text).toMatch(/^✈/)
-  await term.unmount()
+  expect(rows.some(r => /DeepSeek V4\.1 Flash · yüksek/.test(r))).toBe(true)
+  for (const r of rows) expect(r).not.toMatch(/Ajan \d|#\d|model okunuyor|—/)
 
   const desk = await $.ui.mount(DESK)
   const source = String((await desk.find({ type: 'Svg' }))?.props.source)
-  // three platform figures: the workflow agents orange, agy the blue one, codex the green one
-  expect(source).toMatch(/ch-turuncu-/)
-  expect(source).toContain('ch-mavi-')
-  expect(source).toContain('ch-yesil-')
-  expect(source).toContain('5/5')
+  // four platform mascots: the workflow agents Clawd, agy the Antigravity mascot, codex the Codex cloud, HARICI its own
+  expect(source).toContain('id="claude-')
+  expect(source).toContain('id="yildiz-')
+  expect(source).toContain('id="codex-')
+  expect(source).toContain('id="gezegen-')
+  expect(source).not.toContain('id="robot-')
+  expect((await desk.find({ key: 'ozet' }))?.text).toMatch(/6\sçalışıyor/)
   await desk.unmount()
 })
 
-test('a model learned after the seat replaces the placeholder: the Agent call’s record names it', async ($, on) => {
+test('a model learned after the seat is written once it is known, never guessed before: the Agent call’s record names it', async ($, on) => {
   const clock = mock.clock(on)
   engine(on, { agentId: 'late-1', resolvedModel: 'claude-haiku-5-5' })
 
@@ -1176,16 +851,15 @@ test('a model learned after the seat replaces the placeholder: the Agent call’
   // seated by its first tool call (before the office knew it): no model yet, never a dash
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'late-2' })
   await clock.advance(1200)
-  let term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /^■ Kâşif/ }))?.text).toMatch(/model okunuyor/)
-  await term.unmount()
+  const early = await teamRows($)
+  expect(early).toHaveLength(1)
+  expect(early[0]).toMatch(/^Kâşif/)
+  expect(early[0]).not.toMatch(/Opus|Sonnet|Haiku|Claude|—/)
   // the Agent call's record names its agent's model
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'late-1' })
   await looseTool($).call({ tool: 'Agent', prompt: 'x', description: 'x' })
   await clock.advance(1200)
-  term = await $.ui.mount(TERM)
-  expect((await term.findAll({ type: 'Text', text: /Haiku 5\.5/ })).length).toBeGreaterThanOrEqual(1)
-  await term.unmount()
+  expect((await teamRows($)).join(' | ')).toMatch(/Haiku 5\.5/)
 })
 
 test('a worker that left is not walked in again by a list that still says it runs', async ($, on) => {
@@ -1201,40 +875,13 @@ test('a worker that left is not walked in again by a list that still says it run
   await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a1', agent_transcript_path: '', agent_type: 'Explore', last_assistant_message: 'Bitti.' })
   // the list lags: still running long after the end; the worker stays done, leaves once and is not hired again
   for (let s = 0; s < 70; s++) await clock.advance(1000)
-  const term = await $.ui.mount(TERM)
-  expect(await term.findAll({ type: 'Text', text: /^■ Kâşif/ })).toHaveLength(0)
-  await term.unmount()
-})
-
-test('a walk in from the door is one walk on the wall clock: the same in every frame, shortened when the work starts first', async () => {
-  const pts: Array<[number, number]> = [[0, 0], [100, 0], [100, 50]]
-  const plan = { pts, t0: 1000, dur: 3000, turned: false }
-  // no event: as planned
-  expect(hurried(plan, undefined)).toBe(plan)
-  // (1) the work starts mid-walk: from that point, the rest briskly; the same answer every time it is asked
-  const h = hurried(plan, 2000)
-  expect(h.t0).toBe(2000)
-  // the 2 s left, 1.4 times as fast: never a jump
-  expect(Math.round(h.dur)).toBe(Math.round(2000 / 1.4))
-  expect(Math.abs((h.pts[0]?.[0] ?? 0) - 50)).toBeLessThan(1)
-  expect(h.pts[h.pts.length - 1]).toEqual([100, 50])
-  expect(hurried(plan, 2000)).toEqual(h)
-  // never further back than the walk as planned at the same moment
-  expect(h.t0 + h.dur).toBeLessThan(plan.t0 + plan.dur)
-  // (2) the work starts before the walk does: the whole route, briskly
-  const early = hurried(plan, 500)
-  expect(early.t0).toBe(1000)
-  expect(Math.round(early.dur)).toBe(Math.round(3000 / 1.4))
-  expect(early.pts[0]).toEqual([0, 0])
-  // (3) the work starts as it arrives: nothing to shorten
-  expect(hurried(plan, 3800)).toBe(plan)
-  expect(restOf(pts, 1)).toEqual([[100, 50]])
+  expect(await teamRows($)).toHaveLength(0)
 })
 
 /** The team list's rows (terminal view). */
 async function teamRows($: Parameters<TestBody>[0]): Promise<string[]> {
   const term = await $.ui.mount(TERM)
-  const rows = (await term.findAll({ type: 'Text', text: /^■ / })).map(r => r.text ?? '')
+  const rows = await kisiler(term)
   await term.unmount()
 
   return rows
@@ -1255,13 +902,13 @@ test('an agent seated by its first tool call takes the spawn that lands after it
   await clock.advance(1200)
   let rows = await teamRows($)
   expect(rows).toHaveLength(1)
-  expect(rows[0]).toMatch(/model okunuyor/)
+  expect(rows[0]).not.toMatch(/Opus|Sonnet|Haiku/)
   // the spawn lands: its model, task and title are taken, not dropped
   await $.agent.spawn({ prompt: 'Hatanın nedenini bul', description: 'Hatanın nedenini bul', subagentType: 'general-purpose' } as never)
   await clock.advance(1200)
   rows = await teamRows($)
   expect(rows).toHaveLength(1)
-  expect(rows[0]).toMatch(/^■ Dedektif\s+Opus 5\.5/)
+  expect(rows[0]).toMatch(/^Dedektif.*Opus 5\.5/)
   // its own step names what it runs on now, with the effort
   const step = ($ as unknown as { turn: { step: (e: Record<string, unknown>) => AsyncIterable<unknown> | Promise<unknown> } }).turn.step({ turnId: 't1', index: 0, agentId: 'a1', model: 'claude-sonnet-5-5', effort: 'high', messages: [] })
   if (step && Symbol.asyncIterator in (step as object)) for await (const _ of step as AsyncIterable<unknown>) void _
@@ -1276,32 +923,32 @@ test('an agent seated by its first tool call takes the spawn that lands after it
   await clock.advance(1200)
   rows = await teamRows($)
   expect(rows).toHaveLength(3)
-  expect(rows.some(r => /^■ Dış Uzman.*GPT-6 Astra · orta/.test(r))).toBe(true)
-  expect(rows.some(r => /^■ Dış Uzman.*Gemini 3\.8 Flash · yüksek/.test(r))).toBe(true)
+  expect(rows.some(r => /^Codex.*GPT-6 Astra · orta/.test(r))).toBe(true)
+  expect(rows.some(r => /^Antigravity.*Gemini 3\.8 Flash · yüksek/.test(r))).toBe(true)
   expect(rows.some(r => /GPT-6 Sol/.test(r))).toBe(false)
-  // the scoreboard counts every desk at work
+  // the summary counts everyone at work
   const desk = await $.ui.mount(DESK)
   const source = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('3/3')
-  expect(source).not.toContain('ch-diger-')
+  expect((await desk.find({ key: 'ozet' }))?.text).toMatch(/3\sçalışıyor/)
+  expect(source).not.toContain('id="robot-')
   await desk.unmount()
 })
 
 test('model names, aliases and efforts read whole: separators, quotes, continued lines and name parts are not mistaken', () => {
   // the Claude CLI's short names stand for its current models; a date is not a version
-  expect(modelLabel('sonnet')).toBe('Sonnet 5.5')
-  expect(modelLabel('opusplan')).toBe('Opus 5.5')
-  expect(modelLabel('fable')).toBe('Fable 5.1')
+  expect(modelLabel('sonnet')).toBe('Sonnet 5.6')
+  expect(modelLabel('opusplan')).toBe('Opus 5.6')
+  expect(modelLabel('fable')).toBe('Fable 5.2')
   expect(modelLabel('claude-3-5-sonnet-20241022')).toBe('Sonnet 3.5')
   // shown names (agy's list) keep their effort
   expect(modelLine('Gemini 3.8 Flash (High)', undefined)).toBe('Gemini 3.8 Flash · yüksek')
   expect(modelLine('Claude Opus 5.5 (Medium)', undefined)).toBe('Opus 5.5 · orta')
-  // '-max' is a part of a name; a ':max' after the name is an effort
+  // '-max' is a part of a name; HARICI's ':max' is an effort
   expect(splitEffort('qwen3-max')).toEqual({ model: 'qwen3-max' })
   expect(modelLabel('qwen3-max')).toBe('Qwen 3 Max')
   expect(modelLabel('gpt-6.1-codex-max')).toBe('GPT-6.1 Codex Max')
   expect(splitEffort('glm-5.3:max')).toEqual({ model: 'glm-5.3', effort: 'max' })
-  expect(readExternal('codex exec -m qwen3-max "x"')).toEqual({ cli: 'codex', model: 'qwen3-max' })
+  expect(readExternal('uv run harici_suru.py -m qwen3-max "x"')).toEqual({ cli: 'harici', model: 'qwen3-max' })
   // Turkish words of the scale
   expect(normEffort('çok yüksek')).toBe('xhigh')
   expect(normEffort('en yuksek')).toBe('max')
@@ -1322,68 +969,14 @@ test('model names, aliases and efforts read whole: separators, quotes, continued
   expect(readExternal(`powershell -Command "agy -p 'x' --model gemini-3.8-flash-high"`)).toEqual({ cli: 'agy', model: 'gemini-3.8-flash', effort: 'high' })
 })
 
-test('ten desks on ten models keep their plates at 1700×1000, 2400×1400 and 700×1200: the whole model on every desk (a long one on two lines), nothing cut', () => {
-  const models: Array<[string, string | undefined, Worker['via']?]> = [
-    ['claude-opus-5-5', 'medium'], ['claude-sonnet-5-5', 'high'], ['gpt-6.1-sol', 'xhigh'], ['gpt-6-sol', 'high'], ['gpt-6.1-terra', 'high'],
-    ['gpt-6-luna', 'low'], ['gpt-6-astra', 'medium'], ['gemini-4-argon-high', undefined, 'agy'], ['gemini-3.8-flash-high', undefined, 'agy'], ['claude-fable-5-1', 'max'],
-  ]
-  const workers = crew(10).map((w, i) => {
-    const m = models[i - 1]
-    if (i === 0 || !m) return w
-
-    return { ...w, model: m[0], effort: m[1], via: m[2], kind: m[2] ? ('external' as const) : ('agent' as const), activity: 'writing' as Activity, screen: { kind: 'file-write' as const, label: 'scene.ts', at: T0 } }
-  })
-  for (const [W, H] of [[1700, 1000], [2400, 1400], [700, 1200]] as Array<[number, number]>) {
-    const L = layoutOffice({ workers, W, H, now: T0 })
-    expect(`${W}x${H} ${L.variant}`).not.toBe(`${W}x${H} mini`)
-    const usage = { ctxPct: 20, ctxTokens: 200_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 40 }], at: T0, history: [10, 20] }
-    const svg = hudSvg({ workers, usage, turn: { active: true, steps: 1, turns: 1, prompt: 'x', model: 'claude-sonnet-5-5', effort: 'high' }, now: T0, motion: true, width: W, fill: H, feed: [], stats: { tools: {}, hired: 0, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: T0, done: 0, failed: 0, reports: 0, messages: 0, inbound: 0 } }).svg
-    const text = svg.replace(/<title>[\s\S]*?<\/title>/g, '').replace(/<[^>]+>/g, '')
-    for (const line of ['Opus 5.5', 'Sonnet 5.5', 'GPT-6.1 Sol', 'GPT-6 Sol', 'GPT-6.1 Terra', 'GPT-6 Luna', 'GPT-6 Astra', 'Gemini 4 Argon', 'Gemini 3.8 Flash', 'Fable 5.1']) {
-      // whole on one line, or broken at its last word onto the next line ('Gemini 3.8' / 'Flash · yüksek'): never cut
-      const at = line.lastIndexOf(' ')
-      const whole = text.includes(line) || text.includes(`${line.slice(0, at)}${line.slice(at + 1)} · `)
-      expect(`${W}x${H} ${line} ${whole}`).toBe(`${W}x${H} ${line} true`)
+test('a name too long for its room is cut with "…", never bare, and one that fits is left whole', () => {
+  for (const s of ['Test Mühendisi', 'Değerlendirici 2', 'Kâşif']) {
+    expect(kisalt(s, 11, yaziEn(s, 11) + 0.5)).toBe(s)
+    for (let en = 14; en < yaziEn(s, 11); en += 3) {
+      const k = kisalt(s, 11, en)
+      expect([s, en, k === '' || (k.includes('…') && s.startsWith(k.slice(0, k.indexOf('…')))), yaziEn(k, 11) <= en]).toEqual([s, en, true, true])
     }
-    expect(text).not.toMatch(/(?:Opus|Sonnet|GPT|Gemini|Fable)[^<·]{0,12}…/)
   }
-})
-
-test('a drawing’s desks read as one set: one plate size, one title size, the state on every plate or on none, and the scoreboard keeps AJAN', () => {
-  const models: Array<[string, string | undefined, Worker['via']?]> = [
-    ['claude-opus-5-5', 'medium'], ['claude-sonnet-5-5', 'high'], ['gpt-6.1-sol', 'xhigh'], ['gpt-6-sol', 'high'], ['gpt-6.1-terra', 'high'],
-    ['gpt-6-luna', 'low'], ['gpt-6-astra', 'medium'], ['gemini-4-argon-high', undefined, 'agy'], ['gemini-3.8-flash-high', undefined, 'agy'], ['claude-fable-5-1', 'max'],
-  ]
-  const titles = ['Yazılımcı', 'Dedektif', 'Dış Uzman', 'Dış Uzman 2', 'Dış Uzman 3', 'Dış Uzman 4', 'Dış Uzman 5', 'Dış Uzman 6', 'Dış Uzman 7', 'Test Mühendisi']
-  const workers = crew(10).map((w, i) => {
-    const m = models[i - 1]
-    if (i === 0 || !m) return w
-    return { ...w, name: titles[i - 1] as string, model: m[0], effort: m[1], via: m[2], kind: m[2] ? ('external' as const) : ('agent' as const), activity: 'writing' as Activity, screen: { kind: 'file-write' as const, label: 'scene.ts', at: T0 } }
-  })
-  const usage = { ctxPct: 20, ctxTokens: 200_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 40 }], at: T0, history: [10, 20] }
-  for (const [W, H] of [[1700, 1000], [2400, 1400], [700, 1200]] as Array<[number, number]>) {
-    const svg = hudSvg({ workers, usage, turn: { active: true, steps: 1, turns: 6, prompt: 'x', model: 'claude-haiku-5-5', effort: 'low' }, now: T0, motion: true, width: W, fill: H, daily: { day: '2026-11-08', usd: 38.1, sessions: 4, at: T0 }, stats: { tools: { Read: 60 }, hired: 10, outTokens: 1, inTokens: 1, cacheRead: 0, sessionStart: T0 - 3_600_000, done: 0, failed: 0, reports: 0, messages: 0, inbound: 0 }, feed: [] } as Parameters<typeof hudSvg>[0]).svg
-    const texts = [...svg.matchAll(/<text[^>]*font-size="([\d.]+)"[^>]*>([\s\S]*?)<\/text>/g)].map(m => ({ fs: m[1] as string, t: (m[2] as string).replace(/<[^>]+>/g, '') }))
-    const plates = texts.filter(x => /^(Opus|Sonnet|GPT|Gemini|Fable)/.test(x.t) && !/·.*·/.test(x.t))
-    expect(`${W}x${H} plates ${plates.length >= 10}`).toBe(`${W}x${H} plates true`)
-    expect(`${W}x${H} plate sizes ${new Set(plates.map(p => p.fs)).size}`).toBe(`${W}x${H} plate sizes 1`)
-    const named = texts.filter(x => titles.includes(x.t))
-    expect(`${W}x${H} title sizes ${new Set(named.map(p => p.fs)).size <= 1}`).toBe(`${W}x${H} title sizes true`)
-    const told = (svg.replace(/<title>[\s\S]*?<\/title>/g, '').match(/Yazıyor|Komut çalıştırıyor/g) ?? []).length
-    expect(`${W}x${H} state ${told === 0 || told >= 10}`).toBe(`${W}x${H} state true`)
-    const board = svg.replace(/<[^>]+>/g, '')
-    expect(`${W}x${H} ${board.includes('AJAN')} ${board.includes('10/10')}`).toBe(`${W}x${H} true true`)
-  }
-})
-
-test('a short file name loses its extension before it is cut, and a figure can still carry a mark on its sheet', () => {
-  expect(ellipsize('scene.ts', textWidth('scene', 8) + 0.5, 8)).toBe('scene')
-  expect(ellipsize('scene.ts', textWidth('scene.ts', 8) + 0.5, 8)).toBe('scene.ts')
-  const plain = drawCharacter(charKindOf('claude'), 'work', 50, 80, 30)
-  const marked = drawCharacter(charKindOf('claude'), 'work', 50, 80, 30, { mark: 'book' })
-  expect(marked.length).toBeGreaterThan(plain.length)
-  expect(marked).toContain('#F5EBDD')
-  expect(drawCharacter(charKindOf('gpt'), 'work', 50, 80, 30, { mark: 'star' })).toContain('#FDE68A')
 })
 
 // —— 0.9: etkinlik animasyonları (activities.ts): araç → etkinlik, çakışma kuralları, titreme yok, bütçe ——
@@ -1396,7 +989,7 @@ const got = (p: ActPick): Want => ({ ...(p.main ? { main: p.main } : {}), ...(p.
 const FAIL: ActMark[] = [{ t: N9 - 1000, f: 1 }]
 const AUDIT: ActMark[] = [{ t: N9 - 1000, id: 'checklist-audit', s: 'audit' }]
 const worker9 = (extra: Partial<Worker> = {}): Worker => ({ id: 'a1', n: 0, name: 'Yazılımcı', role: 'Genel', task: '', color: '#5B8FC7', seat: 0, activity: 'writing', bubble: '', detail: '', tools: 3, tokensOut: 0, since: N9 - 2000, joinedAt: N9 - 60_000, ...extra })
-const ctx9 = (extra: Partial<ActCtx> = {}): ActCtx => ({ now: N9, isBoss: false, fat: 0, limitFull: false, teamBusy: 0, criticBusy: false, kind: 'turuncu', external: false, ...extra })
+const ctx9 = (extra: Partial<ActCtx> = {}): ActCtx => ({ now: N9, isBoss: false, teamBusy: 0, criticBusy: false, ...extra })
 
 test('0.9: every row of the tool table picks its activity (call and result)', () => {
   const rows: Array<[string, Partial<ToolFacts>, ActMark[], Want]> = [
@@ -1406,7 +999,7 @@ test('0.9: every row of the tool table picks its activity (call and result)', ()
     ['Read', { file: 'C:/p/app.ts' }, FAIL, { main: 'detective-hunt' }],
     ['Read', { file: 'C:/p/app.ts' }, AUDIT, {}],
     ['Write', { file: 'C:/Users/x/.claude/MEMORY.md' }, [], { main: 'memory-brain' }],
-    ['Edit', { file: 'C:/Users/x/notes/memory/Kararlar.md' }, [], { main: 'memory-brain' }],
+    ['Edit', { file: 'C:/Users/x/memory/Kararlar.md' }, [], { main: 'memory-brain' }],
     ['Write', { file: 'C:/p/notlar.md' }, [], { main: 'quill-write' }],
     ['Write', { file: 'C:/p/x.ts' }, [], { main: 'type-fast' }],
     ['Edit', { file: 'C:/p/x.ts' }, FAIL, { main: 'bug-fix' }],
@@ -1451,7 +1044,7 @@ test('0.9: every row of the tool table picks its activity (call and result)', ()
     ['mcp__ccd_turn__wrap_up', {}, [], { ev: 'confetti-party' }],
     ['mcp__ccd_turn__wrap_up', {}, FAIL, { main: 'megaphone-announce' }],
     ['mcp__ccd_turn__wrap_up', { teamFailed: true }, [], { main: 'megaphone-announce' }],
-    ['AskUserQuestion', {}, [], { main: 'coffee-break' }],
+    ['AskUserQuestion', {}, [], {}],
     ['ReportFindings', { findings: 0 }, [], { main: 'checklist-audit' }],
     ['ReportFindings', { findings: 3 }, [], { main: 'checklist-audit_fail' }],
     ['Skill', { skill: 'security-review' }, [], { main: 'shield-guard' }],
@@ -1462,7 +1055,7 @@ test('0.9: every row of the tool table picks its activity (call and result)', ()
     ['Skill', { skill: 'remotion-render' }, [], { main: 'film-shoot' }],
     ['Skill', { skill: 'ai-image-video-studio' }, [], { main: 'paint-canvas' }],
     ['Skill', { skill: 'social-media-skills:suno' }, [], { main: 'music-compose' }],
-    ['Skill', { skill: 'doc-coauthoring' }, [], { main: 'quill-write' }],
+    ['Skill', { skill: 'doc-writer' }, [], { main: 'quill-write' }],
     ['Skill', { skill: 'product-management:brainstorm' }, [], { ev: 'idea-bulb' }],
     ['Skill', { skill: 'data:analyze' }, [], { main: 'chart-grow' }],
     ['Skill', { skill: 'anthropic-skills:xlsx' }, [], { main: 'spreadsheet-fill' }],
@@ -1590,37 +1183,27 @@ test('0.9: the 22 conflict rules decide between candidates', () => {
   // 16 wrap_up: temiz konfeti, kirli megafon
   expect(callOf('mcp__ccd_turn__wrap_up').ev).toBe('confetti-party')
   expect(callOf('mcp__ccd_turn__wrap_up', {}, FAIL).main).toBe('megaphone-announce')
-  // 17 hız sınırı: kısa 429 fiş (bir sonraki çağrı keser), 5 saatlik hak dolu patron uyur
+  // 17 hız sınırı: kısa 429 fiş (bir sonraki çağrı keser)
   let q = applyPick(undefined, resultOf('WebSearch', { failed: true, out: '529 overloaded' }), N9)
   expect(q.ev?.id).toBe('error-sparks')
   q = applyPick(q, callOf('WebSearch'), N9 + 4000)
   expect(q.ev?.id).toBe('error-sparks')
-  const boss = worker9({ id: 'boss', activity: 'thinking' })
-  expect(actView(boss, ctx9({ isBoss: true, limitFull: true })).main?.id).toBe('nap-zzz')
+
   // 18 masada boşta: 0–2 dk yok, 2–10 dk kahve, ≥ 10 dk uyku
   const idle = (ms: number) => actView(worker9({ activity: 'idle', since: N9 - ms }), ctx9()).main?.id
   expect(idle(60_000)).toBeUndefined()
   expect(idle(3 * 60_000)).toBe('coffee-break')
   expect(idle(12 * 60_000)).toBe('nap-zzz')
-  // 19 bağlam yükü yalnız patronda
-  expect(actView(boss, ctx9({ isBoss: true, ctxPct: 88 })).over?.id).toBe('overheat-sweat')
-  expect(actView(boss, ctx9({ isBoss: true, ctxPct: 97 })).main?.id).toBe('baglam-uyari')
-  expect(actView(worker9(), ctx9({ ctxPct: 97 })).main?.id).not.toBe('nap-zzz')
   // 20 hata: kıvılcım + iz; ardından log okuması dedektif
   const sp = resultOf('Bash', { cmd: 'node x.js', failed: true })
   expect(sp.ev).toBe('error-sparks')
   expect(callOf('Read', { file: 'a.ts' }, pushMark([], sp.mark)).main).toBe('detective-hunt')
-  // 21 video: misir yalnız render beklemesiyle ve hash(w.id+at) çiftken
-  const film = (id: string, s?: ActMark['s']) => actView(worker9({ id, activity: 'running', tool: 'mcp__x__video_render', act: { id: 'film-shoot', at: N9 - 1000, seen: N9 - 1000 }, trail: [{ t: N9 - 1000, id: 'film-shoot', ...(s ? { s } : {}) }] }), ctx9())
-  const ids = Array.from({ length: 12 }, (_, i) => `v${i}`)
-  expect(ids.some(i => film(i, 'video').extra?.[0]?.id === 'film-shoot_misir')).toBe(true)
-  expect(ids.some(i => film(i, 'video').extra === undefined)).toBe(true)
-  expect(ids.every(i => film(i).extra === undefined)).toBe(true)
-  expect(callOf('mcp__x__video_render').mark.s).toBe('video')
-  // 22 varyant anında; şapka dedektifle
+  // 21 video: film çekimi
+  expect(callOf('mcp__x__video_render').main).toBe('film-shoot')
+  // 22 varyant anında
   const tt = applyPick(applyPick(undefined, callOf('Bash', { cmd: 'npm test' }), N9), resultOf('Bash', { cmd: 'npm test', failed: true }), N9 + 100)
   expect(tt.id).toBe('test-tube_fail')
-  expect(actView(worker9({ activity: 'reading', act: { id: 'detective-hunt', at: N9, seen: N9 } }), ctx9()).hat).toBe(true)
+
 })
 
 test('0.9: no flicker: a new activity needs two calls in a row, a variant is at once, a one-off leaves the main alone', () => {
@@ -1675,115 +1258,57 @@ test('0.9: no flicker: a new activity needs two calls in a row, a variant is at 
     worker9({ id: 'a3', n: 2, seat: 2, activity: 'running', tool: 'Bash', act: { id: 'test-tube', at: N9 - 4000, seen: N9 - 4000 } }),
   ]
   const usage = { ctxPct: 30, ctxTokens: 300_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 20 }], at: N9, history: [30] }
-  const turn = { active: true, steps: 3, turns: 1, prompt: 'x', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: {}, hired: 3, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: N9 - 3_600_000 }
-  const shown = (t: number) => hudSvg({ workers, feed: [], usage, turn, stats, now: t, motion: true, width: 1280, fill: 968 }).svg.replace(/animation(?:-delay)?:[^;"]*/g, '').replace(/ begin="[^"]*"/g, '')
+  const shown = (t: number) => resim(workers, { usage, now: t, width: 1280, fill: 968 }).svg.replace(/animation(?:-delay)?:[^;"]*/g, '').replace(/ begin="[^"]*"/g, '')
   // (the first draw carries symbols other tests registered: warm up once)
   shown(N9 - 1000)
   expect(shown(N9 + 3000)).toBe(shown(N9))
 })
 
-test('0.9: the budget: 26 workers on 26 activities stay inside the Svg limit, every strip used is defined, the lowest go first', () => {
-  const acts = MAIN_ACTS.filter(id => !isEvent(id) && ACTS[id]?.cls !== 'ambiyans').slice(0, 26)
-  expect(acts).toHaveLength(26)
-  const workers: Worker[] = [
-    { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'planning', bubble: '', detail: '', tools: 4, tokensOut: 0, since: N9 - 5000, joinedAt: N9 - 999_999, model: 'claude-opus-5-5', act: { id: 'plan-blueprint', at: N9 - 5000, seen: N9 - 5000 } },
-  ]
-  const models = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5', 'gpt-6.1-sol', 'gpt-6.1-terra', 'gemini-3-pro', 'gemini-3-flash', 'glm-5.3', 'mistral-large']
-  acts.forEach((id, i) => {
-    workers.push(worker9({ id: `w${i}`, n: i, seat: i, name: `Çalışan ${i}`, activity: 'running', tool: 'Edit', model: models[i % models.length], since: N9 - 1000, act: { id, at: N9 - 1000, seen: N9 - 1000, ...(i % 5 === 0 ? { ev: { id: 'confetti-party', at: N9 - 200, until: N9 + 1400 } } : {}) } }))
-  })
-  const usage = { ctxPct: 50, ctxTokens: 500_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 40 }], at: N9, history: [50] }
-  const turn = { active: true, steps: 3, turns: 1, prompt: 'x', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: { Edit: 30 }, hired: 26, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: N9 - 3_600_000 }
-  for (const theme of ['dark', 'light'] as const) {
-    useHudTheme(theme)
-    for (const width of [420, 856, 1280, 2400]) {
-      const svg = hudSvg({ workers, feed: [], usage, turn, stats, now: N9, motion: true, width, fill: 1000 }).svg
-      expect(svg.length).toBeLessThanOrEqual(128_000)
-      for (const m of svg.matchAll(/href="#(ac-[^"]+)"/g)) expect([m[1], svg.includes(`id="${m[1]}"`)]).toEqual([m[1], true])
-    }
-  }
-  useHudTheme('dark')
-  // plan: patronunki kalır, düşenler kalanlardan düşük öncelikli, aynı girdi aynı küme
-  const views = new Map<string, ActView>()
-  for (const w of workers) views.set(w.id, actView(w, ctx9({ isBoss: w.id === 'boss', kind: 'turuncu' })))
-  const cap = 9000
-  const kept = planActs(views, cap)
-  expect(kept.has('plan-blueprint')).toBe(true)
-  expect([...planActs(views, cap)].sort()).toEqual([...kept].sort())
-  const mainPrio = (keep: boolean) => [...views].filter(([who, v]) => who !== 'boss' && v.main && !v.ev && kept.has(v.main.strip) === keep).map(([, v]) => ACTS[v.main?.id ?? '']?.prio ?? 0)
-  const dropped = mainPrio(false)
-  expect(dropped.length).toBeGreaterThan(0)
-  expect(Math.max(...dropped)).toBeLessThanOrEqual(Math.min(...mainPrio(true)))
-  // defs: yalnız kullanılan ∩ izinli, sınır içinde; kayıt sonra boşalır
-  actDefs(new Set())
-  for (const s of kept) actUse(s, s)
-  actUse('nap-zzz', 'nap-zzz')
-  const defs = actDefs(kept)
-  expect(defs).not.toContain('id="ac-nap-zzz"')
-  expect(defs.length).toBeLessThanOrEqual(cap + 200)
-  expect(actDefs(kept)).toBe('')
-})
-
-test('0.9: conditions: an outside worker on the line, idle desks, tired office, the hat crops no figure', () => {
-  // dış işçi: kulaklık + 3 sn telsiz; sonra "Dış hatta"
+test('0.9: conditions: an outside worker on the line, idle desks, the boss who watches the team', () => {
+  // dış işçi: kulaklık + 3 sn telsiz; sonra yalnız kulaklık
   const ext = hireAct('Kodu incele', undefined, true, 'ext:1', N9) as ActState
   expect(ext.id).toBe('headset-listen')
   expect(ext.ev).toEqual({ id: 'radio-call', at: N9, until: N9 + 3000 })
   const xw = worker9({ id: 'ext:1', kind: 'external', activity: 'running', tool: 'Bash', act: ext, since: N9 })
-  const during = actView(xw, ctx9({ kind: 'yesil', external: true, now: N9 + 1000 }))
-  expect(during.main?.strip).toBe('headset-listen')
+  const during = actView(xw, ctx9({ now: N9 + 1000 }))
+  expect(during.main?.id).toBe('headset-listen')
   expect(during.ev?.id).toBe('radio-call')
-  expect(during.label).toBe('Dış hatta')
-  expect(actView(xw, ctx9({ kind: 'yesil', external: true, now: N9 + 4000 })).label).toBe('Dış hatta')
-  // üç karakter aynı boyda: kulaklık şeridi ortak
-  for (const kind of ['turuncu', 'yesil', 'mavi'] as const) expect(stripFor('headset-listen', kind)).toBe('headset-listen')
+  expect(actView(xw, ctx9({ now: N9 + 4000 })).ev).toBeUndefined()
   // uzun dış işte bile tanınmayan Bash derlemeye dönmez (kulaklık kalır)
-  expect(actView({ ...xw, since: N9 - 60_000 }, ctx9({ kind: 'yesil', external: true })).main?.id).toBe('headset-listen')
-  // yorgunluk: hız düşer; bitkin ofiste düşük öncelikli iş terler, boşta uyur, yüksek öncelikli kalır
-  const busy = worker9({ act: { id: 'type-fast', at: N9, seen: N9 } })
-  expect(actView(busy, ctx9({ fat: 1 })).speed).toBe(0.85)
-  expect(actView(busy, ctx9({ fat: 2 })).over?.id).toBe('overheat-sweat')
-  const tired = actView(busy, ctx9({ fat: 3 }))
-  expect(tired.main?.id).toBe('overheat-sweat')
-  expect(tired.over).toBeUndefined()
-  expect(tired.speed).toBe(0.5)
-  expect(actView(worker9({ act: { id: 'paint-canvas', at: N9, seen: N9 } }), ctx9({ fat: 3 })).main?.id).toBe('paint-canvas')
-  expect(actView(worker9({ activity: 'idle', since: N9 - 3 * 60_000 }), ctx9({ fat: 3 })).main?.id).toBe('nap-zzz')
-  // kafa ankerli bir şey varken üst gösterge binmez
-  expect(actView(worker9({ act: { id: 'memory-brain', at: N9, seen: N9 } }), ctx9({ fat: 2 })).over).toBeUndefined()
-  // uzun iş: 30 dk ya da 150 araç
-  expect(actView(worker9({ joinedAt: N9 - 31 * 60_000 }), ctx9()).over?.id).toBe('overheat-sweat')
-  // patron: ekip çalışırken gözetler, denetçi varken hakemlik; beklerken kahve
+  expect(actView({ ...xw, since: N9 - 60_000 }, ctx9()).main?.id).toBe('headset-listen')
+  // patron: ekip çalışırken gözetler, denetçi varken hakemlik; beklerken kart kaldırır (v3: kahve içmez)
   const boss = worker9({ id: 'boss', activity: 'delegating' })
   expect(actView(boss, ctx9({ isBoss: true, teamBusy: 3 })).main?.id).toBe('binoculars')
   expect(actView(boss, ctx9({ isBoss: true, teamBusy: 3, criticBusy: true })).main?.id).toBe('checklist-audit')
-  expect(actView({ ...boss, activity: 'waiting' }, ctx9({ isBoss: true })).main?.id).toBe('coffee-break')
+  expect(actView({ ...boss, activity: 'waiting' }, ctx9({ isBoss: true })).main?.id).toBe('izin-bekle')
+  expect(actView({ ...boss, activity: 'waiting', tool: 'AskUserQuestion' }, ctx9({ isBoss: true })).main?.id).toBe('soru-bekle')
   expect(actView({ ...boss, activity: 'idle' }, ctx9({ isBoss: true })).main).toBeUndefined()
-  // şapka başın üstüne oturur: hiçbir figür kırpılmaz
-  for (const kind of ['turuncu', 'yesil', 'mavi'] as const) expect(hatCrop(kind)).toBeUndefined()
 })
 
-test('0.9: labels are short Turkish single lines, one per activity; the desk plate says what the worker does', () => {
+test('0.9: labels are short Turkish single lines, one per activity; the room says what the worker does', () => {
   const labels = Object.values(ACT_LABEL)
   expect(new Set(labels).size).toBe(labels.length)
-  for (const l of [...labels, EXTERNAL_LABEL]) {
-    expect([l, l.length <= 16, /\n/.test(l)]).toEqual([l, true, false])
-  }
+  for (const l of labels) expect([l, l.length <= 16, /\n/.test(l)]).toEqual([l, true, false])
   for (const e of Object.values(ACTS)) if (e.role === 'ana' || e.role === 'varyant') expect([e.id, typeof ACT_LABEL[e.id]]).toEqual([e.id, 'string'])
-  expect(actView(worker9({ activity: 'waiting', act: { id: 'type-fast', at: N9, seen: N9 } }), ctx9()).label).toBeUndefined()
+  // the words of a room are short and drawn as text; the one who waits for you says so
+  const ids = ['quill-write', 'type-fast', 'globe-spin', 'paint-canvas', 'plan-blueprint', 'code-read', 'test-tube', 'library-shelf', 'checklist-audit']
   const workers: Worker[] = [
-    { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'idle', bubble: '', detail: '', tools: 0, tokensOut: 0, since: N9, joinedAt: N9 - 999_999 },
-    worker9({ id: 'a1', activity: 'writing', tool: 'Edit', act: { id: 'type-fast', at: N9 - 1000, seen: N9 - 1000 } }),
-    worker9({ id: 'a2', n: 1, seat: 1, name: 'Kâşif', activity: 'waiting', act: { id: 'type-fast', at: N9 - 1000, seen: N9 - 1000 } }),
+    worker9({ id: 'boss', n: -1, name: 'Patron', role: 'Patron', seat: -1, activity: 'idle' }),
+    ...ids.map((id, i) => worker9({ id: `w${i}`, n: i, seat: i, name: `Çalışan ${i}`, tool: 'Edit', act: { id, at: N9 - 1000, seen: N9 - 1000 } })),
+    worker9({ id: 'w9', n: 9, seat: 9, name: 'Kâşif', activity: 'waiting', act: { id: 'type-fast', at: N9 - 1000, seen: N9 - 1000 } }),
   ]
-  const usage = { ctxPct: 30, ctxTokens: 300_000, ctxWindow: 1_000_000, limits: [], at: N9, history: [30] }
-  const turn = { active: true, steps: 1, turns: 1, prompt: 'x', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: {}, hired: 2, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: N9 - 3_600_000 }
-  const svg = hudSvg({ workers, feed: [], usage, turn, stats, now: N9, motion: true, width: 1600, fill: 1000 }).svg
-  expect(svg).toContain('Kod yazıyor')
-  expect(svg).toContain('Seni bekliyor')
+  for (const [width, fill] of [[760, 560], [1520, 936], [2400, 1400]] as const) {
+    const { yazilar } = resim(workers, { width, fill })
+    for (const w of workers.slice(1, -1)) {
+      const said = kisaSoz(w, N9, true)
+      expect([w.id, said.length > 0 && said.length <= 16]).toEqual([w.id, true])
+      // the name is there at every size; the work is written whole or not at all, and a wide house has room for all
+      expect([width, w.id, yazilar.some(y => y.s === w.name)]).toEqual([width, w.id, true])
+      if (width === 2400) expect([w.id, yazilar.some(y => y.s === said)]).toEqual([w.id, true])
+    }
+    expect([width, yazilar.filter(y => y.s.includes('…')).map(y => y.s)]).toEqual([width, []])
+    expect(yazilar.some(y => /İzin bekliyor/.test(y.s))).toBe(true)
+  }
 })
 
 test('0.9: stress: 26 workers × 200 seeded steps never throw, never flicker, keep 8 marks and no raw command or path', () => {
@@ -1828,8 +1353,8 @@ test('0.9: stress: 26 workers × 200 seeded steps never throw, never flicker, ke
         prevCand = p.main
       }
       last = st.id
-      const view = actView(worker9({ id: `w${k}`, act: st, trail, activity: (['reading', 'writing', 'running', 'thinking', 'idle'] as const)[i % 5], since: now - 500 }), ctx9({ now: now + 200, fat: (i % 4) as 0 | 1 | 2 | 3 }))
-      expect(view.speed).toBeGreaterThan(0)
+      const view = actView(worker9({ id: `w${k}`, act: st, trail, activity: (['reading', 'writing', 'running', 'thinking', 'idle'] as const)[i % 5], since: now - 500 }), ctx9({ now: now + 200 }))
+      for (const id of [view.main?.id, view.ev?.id]) expect(id === undefined || ACTS[id] !== undefined).toBe(true)
     }
     expect(changes).toBeLessThanOrEqual(cands + forced + 1)
     const json = JSON.stringify({ act: st, trail })
@@ -1946,69 +1471,31 @@ test('0.9: words: deploy only to a main branch, a real vercel deploy or a real p
   expect(keywordAct([], 'metni İngilizceye çevir', 's')).toBe('dictionary-translate')
 })
 
-test('0.9: an event does not cost another worker its prop: the settled picture is the same with and without it', () => {
-  const acts = MAIN_ACTS.filter(id => !isEvent(id) && ACTS[id]?.cls !== 'ambiyans').slice(0, 26)
-  const make = (ev: boolean): Worker[] => [
-    { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'planning', bubble: '', detail: '', tools: 4, tokensOut: 0, since: N9 - 5000, joinedAt: N9 - 999_999, model: 'claude-opus-5-5', act: { id: 'plan-blueprint', at: N9 - 5000, seen: N9 - 5000 } },
-    ...acts.map((id, i) =>
-      worker9({ id: `w${i}`, n: i, seat: i, name: `Çalışan ${i}`, activity: 'running', tool: 'Edit', since: N9 - 1000, act: { id, at: N9 - 1000, seen: N9 - 1000, ...(ev && i < 3 ? { ev: { id: ['deploy-rocket', 'confetti-party', 'error-sparks'][i] as string, at: N9 - 200, until: N9 + 1400 } } : {}) } }),
-    ),
-  ]
-  const views = (ws: Worker[]) => new Map(ws.map(w => [w.id, actView(w, ctx9({ isBoss: w.id === 'boss' }))] as const))
-  // the lasting strips are planned apart from the events
-  const lastingOf = (ws: Worker[]) => {
-    const kept = planActs(views(ws), 20_000)
-    const ev = new Set(ws.map(w => w.act?.ev?.id).filter((x): x is string => typeof x === 'string'))
-    return [...kept].filter(s => !ev.has(s)).sort()
-  }
-  expect(lastingOf(make(true))).toEqual(lastingOf(make(false)))
-  const usage = { ctxPct: 50, ctxTokens: 500_000, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 40 }], at: N9, history: [50] }
-  const turn = { active: true, steps: 3, turns: 1, prompt: 'x', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: { Edit: 30 }, hired: 26, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: N9 - 3_600_000 }
-  const key = (ws: Worker[], width: number) => hudSvg({ workers: ws, feed: [], usage, turn, stats, now: N9, motion: true, width, fill: 1000, settled: true } as Parameters<typeof hudSvg>[0]).svg.replace(/animation(?:-delay)?:[^;"]*/g, '').replace(/ begin="[^"]*"/g, '')
-  key(make(false), 1280)
-  for (const width of [856, 1280, 2400]) expect(key(make(true), width) === key(make(false), width)).toBe(true)
-})
-
-test('0.9: the desk says what is done in visible text, under the plate when the plate has no room', () => {
-  const models = ['deepseek-v4.1-flash', 'gpt-6.1-sol', 'gemini-3-flash', 'gpt-6.1-luna', 'gpt-6.1-terra', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-4-5', 'claude-opus-5-5']
-  const ids = ['quill-write', 'type-fast', 'globe-spin', 'paint-canvas', 'plan-blueprint', 'code-read', 'test-tube', 'library-shelf', 'checklist-audit']
-  const workers: Worker[] = [
-    { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'thinking', bubble: '', detail: '', tools: 4, tokensOut: 0, since: N9 - 5000, joinedAt: N9 - 999_999, model: 'claude-opus-5-5' },
-    ...ids.map((id, i) => worker9({ id: `w${i}`, n: i, seat: i, name: `Çalışan ${i}`, model: models[i], activity: 'writing', tool: 'Edit', since: N9 - 1000, act: { id, at: N9 - 1000, seen: N9 - 1000 } })),
-  ]
-  const usage = { ctxPct: 30, ctxTokens: 300_000, ctxWindow: 1_000_000, limits: [], at: N9, history: [30] }
-  const turn = { active: true, steps: 1, turns: 1, prompt: 'x', model: 'claude-opus-5-5', effort: 'high' }
-  const stats = { tools: {}, hired: 9, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: N9 - 3_600_000 }
-  for (const [width, fill] of [[1700, 1000], [1400, 800], [2400, 1400]] as const) {
-    const svg = hudSvg({ workers, feed: [], usage, turn, stats, now: N9, motion: true, width, fill }).svg
-    // visible text only (a tooltip's <title> does not count)
-    const visible = [...svg.matchAll(/<text[^>]*>([^<]*(?:<tspan[^>]*>[^<]*<\/tspan>[^<]*)*)<\/text>/g)].map(m => m[1]?.replace(/<[^>]+>/g, '') ?? '')
-    const said = ids.filter(id => visible.some(t => t.includes(ACT_LABEL[id] as string)))
-    expect([width, said.length]).toEqual([width, ids.length])
-  }
-})
-
-test('0.9: the office keeps activities from real calls: the plate says what is done, nothing of the command or the path is drawn', async ($, on) => {
+test('0.9: the office keeps activities from real calls: the figure and the list say what is done, nothing of the path or the branch is drawn', async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
   const src = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
+  const row = async () => String((await ui.find({ key: 'kisi-a1' }))?.text)
+  const motion = (id: string) => durus('claude', id)
   await $.agent.spawn({ prompt: 'Kodu tara', description: 'Kodu tara', subagentType: 'Explore' } as never)
   await clock.advance(3500)
-  // an Explore hire maps or shelves from its first frame
-  expect(/Proje geziyor|Dosya arıyor/.test(await src())).toBe(true)
+  // an Explore hire reads from its first frame
+  const first = await src()
+  expect(['map-explore', 'library-shelf'].some(id => first.includes(motion(id)))).toBe(true)
   for (let i = 0; i < 2; i++) await looseTool($).call({ tool: 'Edit', file_path: 'C:/gizli/proje/app.ts', old_string: 'a', new_string: 'b', agentId: 'a1' })
   // a settled change is painted within the 15 s check
   await clock.advance(16_000)
-  expect(await src()).toContain('Kod yazıyor')
-  for (let i = 0; i < 2; i++) await looseTool($).call({ tool: 'Bash', command: 'git push origin gizli-dal', description: 'Gizli dalı gönder', agentId: 'a1' })
+  expect(await src()).toContain(motion('type-fast'))
+  expect(await row()).toContain('app.ts')
+  for (let i = 0; i < 2; i++) await looseTool($).call({ tool: 'Bash', command: 'git push origin gizli-dal', description: 'Dalı gönder', agentId: 'a1' })
   await clock.advance(16_000)
   const source = await src()
-  expect(source).toContain('Git işinde')
-  for (const secret of ['C:/gizli', 'gizli-dal', 'git push']) expect(source).not.toContain(secret)
+  expect(source).toContain(motion('git-branch'))
+  expect(await row()).toContain('git push')
+  for (const secret of ['C:/gizli', 'gizli-dal', 'origin']) expect(source + (await row())).not.toContain(secret)
   await ui.unmount()
 })
 
@@ -2041,7 +1528,7 @@ test('1.0: a stopped workflow leaves its desks at once and neutral, and a resume
   await clock.advance(1200)
   let rows = await teamRows($)
   expect(rows).toHaveLength(3)
-  for (const r of rows) expect(r).toMatch(/— Durduruldu$/)
+  for (const r of rows) expect(r).toMatch(/Durduruldu/)
   for (const r of rows) expect(r).not.toMatch(/yarım kaldı|hata/)
 
   // the run resumes (same run id, its agent() calls counted again): the new agents take the stopped desks
@@ -2078,7 +1565,7 @@ test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stoppe
   await clock.advance(2500)
   let rows = await teamRows($)
   expect(rows).toHaveLength(2)
-  for (const r of rows) expect(r).toMatch(/— Durduruldu$/)
+  for (const r of rows) expect(r).toMatch(/Durduruldu/)
   await clock.advance(20_000)
   expect(await teamRows($)).toHaveLength(0)
 
@@ -2090,7 +1577,7 @@ test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stoppe
   expect(await teamRows($)).toHaveLength(1)
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] } as never)
   await clock.advance(1200)
-  expect((await teamRows($))[0]).toMatch(/— Görev kapandı$/)
+  expect((await teamRows($))[0]).toMatch(/Görev kapandı · Raporu yaz/)
   await clock.advance(20_000)
   expect(await teamRows($)).toHaveLength(0)
 
@@ -2100,7 +1587,7 @@ test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stoppe
   expect(await teamRows($)).toHaveLength(1)
   await clock.advance(10 * 60_000)
   await clock.advance(6000)
-  expect((await teamRows($))[0]).toMatch(/— Sessiz kaldım, çıkıyorum$/)
+  expect((await teamRows($))[0]).toMatch(/Sessiz kaldı · Belgeyi oku/)
   await clock.advance(20_000)
   expect(await teamRows($)).toHaveLength(0)
 })
@@ -2118,7 +1605,7 @@ function cetvelFile(t0: number, seq: number, agents: Array<Record<string, unknow
   })
 }
 
-test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their subagents under them; one run seen twice is one desk', async ($, on) => {
+test('1.0: Cetvel’s ajanlar.json seats Codex, Antigravity and HARICI agents and their subagents under them; one run seen twice is one desk', async ($, on) => {
   const T = Date.UTC(2026, 10, 16, 9, 0, 0)
   const clock = mock.clock(on, { now: T })
   let snap: { text: string; mtimeMs: number } | undefined
@@ -2136,8 +1623,8 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
   const cx = 'cx-00000000000000a1'
   const cxSub = 'cx-00000000000000a2'
   const ag = 'ag-00000000000000b1'
-  const ev = 'ag-00000000000000c1'
-  const evSub = 'ag-00000000000000c2'
+  const ev = 'ev-00000000000000c1'
+  const evSub = 'ev-00000000000000c2'
   const iso = (t: number) => new Date(t).toISOString().replace(/\.\d{3}Z$/, 'Z')
   const first = [
     // the same codex run Cetvel sees: it joins the shell call's desk
@@ -2145,9 +1632,8 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
     { kimlik: cxSub, platform: 'codex', ebeveyn: cx, derinlik: 1, ad: 'research', model: 'gpt-6.1-luna', efor: 'medium', durum: 'calisiyor', etkinlik: 'test', baslama: iso(T + 1500) },
     // Antigravity running a Claude model: the Antigravity mascot, the model on its panel
     { kimlik: ag, platform: 'antigravity', ad: 'Tasarım', model: 'claude-sonnet-5-5', durum: 'calisiyor', etkinlik: 'yazma', baslama: iso(T - 600_000) },
-    // a second Antigravity agent on an open model, with a subagent of its own
-    { kimlik: ev, platform: 'antigravity', ad: 'suru', model: 'glm-5.3', efor: 'high', durum: 'calisiyor', etkinlik: 'web', baslama: iso(T - 300_000) },
-    { kimlik: evSub, platform: 'antigravity', ebeveyn: ev, derinlik: 1, ad: 'arastirma', model: 'deepseek-v4.1-flash', durum: 'calisiyor', etkinlik: 'arama', baslama: iso(T - 200_000) },
+    { kimlik: ev, platform: 'harici', ad: 'suru', model: 'glm-5.3', efor: 'high', durum: 'calisiyor', etkinlik: 'web', baslama: iso(T - 300_000) },
+    { kimlik: evSub, platform: 'harici', ebeveyn: ev, derinlik: 1, ad: 'arastirma', model: 'deepseek-v4.1-flash', durum: 'calisiyor', etkinlik: 'arama', baslama: iso(T - 200_000) },
     // what Cetvel cannot vouch for is dropped: a path for a name (the agent stays, nameless), a raw id, an unknown platform
     { kimlik: 'cx-0000000000000bad', platform: 'codex', ad: 'C:\\Users\\kisi\\gizli', durum: 'calisiyor' },
     { kimlik: 'ham-kimlik', platform: 'codex', ad: 'x', durum: 'calisiyor' },
@@ -2156,7 +1642,7 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
   snap = { text: cetvelFile(T + 2000, 1, first), mtimeMs: T + 2000 }
   await clock.advance(3500)
   let rows = await teamRows($)
-  // the shell's desk (joined by Cetvel's run), its subagent, two Antigravity agents, a subagent and the nameless one;
+  // the shell's desk (joined by Cetvel's run), its subagent, Antigravity, HARICI, its subagent and the nameless one;
   // a raw id and an unknown platform drop
   expect(rows).toHaveLength(6)
   expect(rows.join(' | ')).not.toMatch(/gizli|kisi|ham-kimlik/)
@@ -2165,33 +1651,31 @@ test('1.0: Cetvel’s ajanlar.json seats Codex and Antigravity agents and their 
   expect(rows.some(r => /Sonnet 5\.5 · Antigravity/.test(r))).toBe(true)
   expect(rows.some(r => /GLM-5\.3 · yüksek/.test(r))).toBe(true)
   expect(rows.some(r => /DeepSeek V4\.1 Flash/.test(r))).toBe(true)
-  // Cetvel's activities as the office's own: a test run, a written file, a web step
-  expect(rows.some(r => /Test koşuyor/.test(r))).toBe(true)
-  expect(rows.some(r => /Kod yazıyor/.test(r))).toBe(true)
-  expect(rows.some(r => /Webde arıyor/.test(r))).toBe(true)
-  // the subagents get their job from their parent's desk
-  const term = await $.ui.mount(TERM)
-  expect((await term.find({ type: 'Text', text: /→ Dış Uzman \d · research/ }))?.text).toMatch(/^✈ Dış Uzman → /)
-  await term.unmount()
+  // Cetvel's activities as the office's own words: a test run, a written file, a web step
+  expect(rows.some(r => /GPT-6\.1 Luna.*Test koşuyor/.test(r))).toBe(true)
+  expect(rows.some(r => /Antigravity.*Kod yazıyor/.test(r))).toBe(true)
+  expect(rows.some(r => /GLM-5\.3.*Web’de arıyor/.test(r))).toBe(true)
+
   const desk = await $.ui.mount(DESK)
   const source = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('ch-yesil-')
-  expect(source).toContain('ch-mavi-')
+  expect(source).toContain('id="codex-')
+  expect(source).toContain('id="yildiz-')
+  expect(source).toContain('id="gezegen-')
   for (const secret of ['Gizli istem', 'gizli', 'ham-kimlik', 'kisi', cx]) expect(source).not.toContain(secret)
   await desk.unmount()
 
-  // the next write: a 429 on the second Antigravity agent's subagent, codex's subagent done, the first Antigravity agent stopped
+  // the next write: a 429 on HARICI's subagent, codex's subagent done, Antigravity stopped
   const second = first.slice(0, 5).map(a =>
     a.kimlik === evSub ? { ...a, durum: 'hata', hata_turu: '429', son_etkinlik: iso(T + 6000) } : a.kimlik === cxSub ? { ...a, durum: 'bitti', son_etkinlik: iso(T + 6000) } : a.kimlik === ag ? { ...a, durum: 'iptal', son_etkinlik: iso(T + 6000) } : a,
   )
   snap = { text: cetvelFile(T + 6000, 2, second), mtimeMs: T + 6000 }
   await clock.advance(3500)
   rows = await teamRows($)
-  expect(rows.some(r => /DeepSeek V4\.1 Flash.*— Hız sınırı: sırada bekliyorum$/.test(r))).toBe(true)
-  expect(rows.some(r => /Sonnet 5\.5 · Antigravity.*— Durduruldu$/.test(r))).toBe(true)
+  expect(rows.filter(r => /DeepSeek/.test(r)).join()).toMatch(/İstek sınırı/)
+  expect(rows.some(r => /Sonnet 5\.5 · Antigravity.*Durduruldu/.test(r))).toBe(true)
   const fault = await $.ui.mount(DESK)
-  // the catalog's 429 plays as the nearest reaction the office has: the queue ticket
-  expect(String((await fault.find({ type: 'Svg' }))?.props.source)).toContain('ac-queue-ticket')
+  // the catalog's 429 stops the one it hit: the summary and the picture's words say so
+  expect((await fault.find({ key: 'ozet' }))?.text).toMatch(/1\stakıldı/)
   await fault.unmount()
 
   // Cetvel stops writing (its file goes): its own desks leave; the shell's desk is the shell's
@@ -2214,11 +1698,12 @@ test('1.0: with no Cetvel file the shell call path is the whole story, and Cetve
   let rows = await teamRows($)
   expect(rows).toHaveLength(1)
   // agy names no model: it is not guessed; the platform says itself
-  expect(rows[0]).toMatch(/^■ Dış Uzman\s+model okunuyor · Antigravity/)
+  expect(rows[0]).toMatch(/^Antigravity.*Antigravity/)
+  expect(rows[0]).not.toMatch(/Gemini|Sonnet/)
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
   await clock.advance(1200)
   rows = await teamRows($)
-  expect(rows[0]).toMatch(/model okunuyor · Antigravity · Bitirdi/)
+  expect(rows[0]).toMatch(/Antigravity.*Bitti/)
 
   // the reader keeps only what it can vouch for
   expect(readSnapshot('{yarım')).toBeUndefined()
@@ -2241,8 +1726,8 @@ test('1.0: with no Cetvel file the shell call path is the whole story, and Cetve
   expect(a?.activity).toBe('bilinmiyor')
   expect(a?.fault).toBe('bilinmiyor')
   expect(a?.effort).toBe('high')
-  // the three platforms map to the three mascots; each fault to the catalog's trigger and the nearest reaction
-  expect(Object.entries(CV_VIA).map(([p, via]) => `${p}:${mascotFor({ id: 'cv:x', via, kind: 'external' })}`)).toEqual(['codex:gpt', 'antigravity:agy', 'claude_dis:claude'])
+  // the four platforms map to the four mascots; each fault to the catalog's trigger and the nearest reaction
+  expect(Object.entries(CV_VIA).map(([p, via]) => `${p}:${mascotFor({ id: 'cv:x', via, kind: 'external' })}`)).toEqual(['codex:gpt', 'antigravity:agy', 'harici:harici', 'claude_dis:claude'])
   const react = (f: keyof typeof CV_FAULT) => got(pickActivity({ ...CV_FAULT[f].facts, phase: 'result' }, [], 'tu-1', N9))
   expect(CV_FAULT['429'].code).toBe('hiz-429')
   expect(react('429').ev).toBe('queue-ticket')
@@ -2270,7 +1755,7 @@ function cetvelClock(clock: { advance: (ms: number) => Promise<unknown> }, T: nu
   }
 }
 
-test('1.0.1: a Cetvel agent sits again on a new turn and after Cetvel comes back; old, stalled ones do not sit; codex on an open model is still Codex', async ($, on) => {
+test('1.0.1: a Cetvel agent sits again on a new turn and after Cetvel comes back; old, stalled ones do not sit; codex on GLM is HARICI', async ($, on) => {
   const T = Date.UTC(2026, 10, 17, 9, 0, 0)
   const clock = mock.clock(on, { now: T })
   const cv = cetvelClock(clock, T, 500)
@@ -2292,17 +1777,15 @@ test('1.0.1: a Cetvel agent sits again on a new turn and after Cetvel comes back
   // the two at work sit; the old stalled and waiting ones do not
   expect(rows).toHaveLength(2)
   expect(rows.join(' | ')).not.toMatch(/Yanıt gelmiyor|Seni bekliyor|Luna/)
-  // codex on an open model is Codex's: the platform picks the figure, never the model
+  // codex on GLM is HARICI's, as when it is run from this chat's shell
   const desk = await $.ui.mount(DESK)
-  const deskSrc = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(deskSrc).toContain('ch-yesil-')
-  expect(deskSrc).not.toContain('ch-mavi-')
+  expect(String((await desk.find({ type: 'Svg' }))?.props.source)).toContain('id="gezegen-')
   await desk.unmount()
 
   // the turn ends: done, its desk walks out; Cetvel drops it a minute later
   put([X('bitti'), G(), ...ghosts])
   await wait(3500)
-  expect((await teamRows($)).some(r => /GPT-6\.1 Terra.*Bitirdi/.test(r))).toBe(true)
+  expect((await teamRows($)).some(r => /GPT-6\.1 Terra.*Bitti/.test(r))).toBe(true)
   for (let k = 0; k < 5; k++) {
     await wait(30_000)
     put([G(), ...ghosts])
@@ -2377,7 +1860,7 @@ test('1.0.1: a stopped outside run stays out though Cetvel still lists it; a res
   const stopAt = cv.box.at
   await looseTool($).call({ tool: 'TaskStop', task_id: 'bg-st' })
   await wait(1200)
-  expect((await teamRows($))[0]).toMatch(/— Durduruldu$/)
+  expect((await teamRows($))[0]).toMatch(/Durduruldu/)
   await wait(20_000)
   expect(await teamRows($)).toHaveLength(0)
   put([ST('calisiyor', stopAt - 1000)])
@@ -2443,7 +1926,7 @@ test('1.0.1: a stopped agent that works again and then finishes stays its full t
   await wait(1200)
   await looseTool($).call({ tool: 'TaskStop', task_id: 'a1' })
   await wait(1200)
-  expect((await teamRows($))[0]).toMatch(/— Durduruldu$/)
+  expect((await teamRows($))[0]).toMatch(/Durduruldu/)
   // it calls a tool before it is out: at work again, then it finishes normally
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.md', agentId: 'a1' } as never)
   await wait(1200)
@@ -2451,7 +1934,7 @@ test('1.0.1: a stopped agent that works again and then finishes stays its full t
   await wait(4000)
   const row = (await teamRows($))[0]
   // it ends as done, not stopped: its full time at the desk (and the coffee corner counts it)
-  expect(row).toMatch(/Bitirdi/)
+  expect(row).toMatch(/Bitti/)
   expect(row).not.toMatch(/Çıkıyor|Durduruldu/)
   await wait(60_000)
   expect(await teamRows($)).toHaveLength(0)
@@ -2547,7 +2030,7 @@ test('1.1: error classification, cooldown, queue max-2, prio-50 error-sparks, gr
   expect(pushEvWithRules(locked, 'error-sparks', N9 + 500).ev).toBeUndefined()
 })
 
-test('1.1: conflict suppression, #34 error storm, #41 4-mascot wheel & lowAt sleepy escalation', () => {
+test('1.1: conflict suppression, #34 error storm, #41 wheel, a long wait stays awake at the door', () => {
   // Bastırma kuralları: #12 ağ > #8/#9/#11; #2 haftalık > #1 oturum; #4 giriş > hepsi
   let st = applyLoop(undefined, { id: 'queue-ticket', at: N9 }, N9)
   st = applyLoop(st, { id: 'zaman-asimi', at: N9 + 50 }, N9 + 50)
@@ -2565,23 +2048,15 @@ test('1.1: conflict suppression, #34 error storm, #41 4-mascot wheel & lowAt sle
   expect(activeLoop(kSt, N9 + 40)?.id).toBe('giris-gerek')
 
   // #34 hata fırtınası ve ardışık 3 hata; #41 sonsuz-döngü > #34; çözülünce #50 toparlanma
-  expect(hasConsecutiveFails([{ t: N9, f: 1 }, { t: N9 + 1, f: 1 }, { t: N9 + 2, f: 1 }], 3)).toBe(true)
-  expect(hasConsecutiveFails([{ t: N9, f: 1 }, { t: N9 + 1, s: 'ok' }, { t: N9 + 2, f: 1 }], 3)).toBe(false)
+
   let eSt = pushEvWithRules({ id: 'type-fast', at: N9, seen: N9 }, 'error-sparks', N9 + 10, { storm: true })
   expect(activeLoop(eSt, N9 + 20)?.id).toBe('hata-serisi')
-  const v34 = actView(worker9({ act: eSt }), ctx9({ now: N9 + 20 }))
-  expect(v34.main?.id).toBe('hata-serisi')
-  expect(v34.over?.id).toBe('overheat-sweat')
+  expect(actView(worker9({ act: eSt }), ctx9({ now: N9 + 20 })).main?.id).toBe('hata-serisi')
 
-  // #41 sonsuz döngü #34'ü bastırır ve 3 karakterin çark şeridini üretir
+  // #41 sonsuz döngü #34'ü bastırır
   const wheelSt = applyLoop(eSt, { id: 'sonsuz-dongu', at: N9 + 30 }, N9 + 30)
   expect(activeLoop(wheelSt, N9 + 40)?.id).toBe('sonsuz-dongu')
-  for (const kind of ['turuncu', 'yesil', 'mavi'] as const) {
-    const v = actView(worker9({ act: wheelSt }), ctx9({ now: N9 + 40, kind }))
-    expect(v.main?.id).toBe('sonsuz-dongu')
-    expect(v.extra?.[0]?.id).toBe('sonsuz-dongu_on')
-    expect(stripFor('sonsuz-dongu', kind)).toBe(`sonsuz-dongu_${kind}`)
-  }
+  expect(actView(worker9({ act: wheelSt }), ctx9({ now: N9 + 40 })).main?.id).toBe('sonsuz-dongu')
   const recovered = clearLoops(wheelSt, ['sonsuz-dongu'], N9 + 1000, true)
   expect(recovered.closed.some(l => l.id === 'sonsuz-dongu')).toBe(true)
   expect(recovered.state.ev?.id).toBe('toparlandi')
@@ -2591,13 +2066,13 @@ test('1.1: conflict suppression, #34 error storm, #41 4-mascot wheel & lowAt sle
   expect(actView(worker9({ activity: 'waiting', act: waitSt }), ctx9({ now: N9 + 60_000 })).main?.id).toBe('izin-bekle')
   expect(actView(worker9({ activity: 'waiting', act: waitSt }), ctx9({ now: N9 + 1_805_000 })).main?.id).toBe('nap-zzz')
 
-  // #9 aşırı yük döngüsü TTL sonunda "durdu" tek seferliğine düşer; elle sıkıştırma hızı *0.7 düşürür
+  // #9 aşırı yük döngüsü TTL sonunda "durdu" tek seferliğine düşer
   const overSt = applyLoop(undefined, { id: 'asiri-yuk-529', at: N9 }, N9)
   const afterOver = pruneAct(overSt, N9 + 65_000).state
   expect(activeLoop(afterOver, N9 + 65_000)).toBeUndefined()
   expect(afterOver.ev?.id).toBe('asiri-yuk-durdu')
   const compSt = applyLoop(undefined, { id: 'sikistirma', at: N9, mode: 'manual' }, N9)
-  expect(actView(worker9({ act: compSt }), ctx9({ now: N9 + 100 })).speed).toBeLessThan(1)
+  expect(actView(worker9({ act: compSt }), ctx9({ now: N9 + 100 })).main?.id).toBe('sikistirma')
 })
 
 test('1.1: live TEK return-to-previous (#31), grep exit 1 silence, #27/#29 approval lifecycle and neutral #42 cancel', { plugins: [OKUYUCU] }, async ($, on) => {
@@ -2632,7 +2107,7 @@ test('1.1: live TEK return-to-previous (#31), grep exit 1 silence, #27/#29 appro
   const ui = await $.ui.mount(DESK)
   const svgAfter = String((await ui.find({ type: 'Svg' }))?.props.source)
   expect(svgAfter).not.toContain('C:/gizli/script.js')
-  expect(svgAfter).toContain('ac-type-fast')
+  expect(svgAfter).toContain(durus('claude', 'type-fast'))
   await ui.unmount()
 
   // Grep exit 1 hata kıvılcımı üretmez (cooldown da geçmişken)
@@ -2672,6 +2147,11 @@ test('1.1: live TEK return-to-previous (#31), grep exit 1 silence, #27/#29 appro
 test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat wheel, #18/#19/#50, motion=false & privacy', { plugins: [OKUYUCU] }, async ($, on) => {
   const clock = mock.clock(on)
   engine(on)
+  let endCompact = () => {}
+  on('session.compact', async (_, e) => {
+    await new Promise<void>(r => { endCompact = r })
+    return { messages: e.messages } as never
+  })
   for (const k of ['StopFailure', 'PreCompact', 'PostCompact', 'Notification'] as const) (on as unknown as (event: string, hook: () => unknown) => void)(`classic.${k}`, () => ({}))
   on('session.measure', (_, e) => ({ changed: e.changed }))
   on('turn.step', async function* () {
@@ -2692,8 +2172,8 @@ test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat
   expect(activeLoop(wLoop?.act, clock.now())?.id).toBe('sonsuz-dongu')
   const desk = await $.ui.mount(DESK)
   const srcWheel = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(srcWheel).toContain('ac-sonsuz-dongu_turuncu')
-  expect(srcWheel).toContain('ac-sonsuz-dongu_on')
+  expect(srcWheel).toContain(durus('claude', 'sonsuz-dongu'))
+  const lock = async () => (await desk.find({ key: 'kilit' }))?.text ?? ''
   expect(srcWheel).not.toContain('--secret-arg')
   await looseTool($).call({ tool: 'Edit', file_path: 'C:/proje/fix.ts', old_string: 'g', new_string: 'h', agentId: 'a1' })
   await clock.advance(1200)
@@ -2706,7 +2186,7 @@ test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat
   // the picture is held steady and news is painted within 3.5 s (1.0): wait for that frame
   await clock.advance(2600)
   const srcNet = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(srcNet).toContain('Bağlantı koptu')
+  expect((await kisiler(desk)).join() + String((await desk.find({ key: 'kisi-boss' }))?.text)).toContain('Ağ koptu')
   expect(srcNet).not.toContain('C:/Users/secret')
   await classic.StopFailure?.({ hook_event_name: 'StopFailure', error: 'overloaded', error_details: '529 overloaded' })
   await clock.advance(1200)
@@ -2722,8 +2202,9 @@ test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat
   await clock.advance(2600)
   const srcWeek = String((await desk.find({ type: 'Svg' }))?.props.source)
   expect(globalLoopOf(await storedWorkers($), clock.now())?.id).toBe('kota-haftalik')
-  expect(srcWeek).toContain('Haftalık kota doldu')
-  expect(srcWeek).toContain('BİTTİ')
+  expect(await lock()).toMatch(/Haftalık kota/)
+  // the lights of the whole house are out
+  expect(srcWeek).not.toBe(srcNet)
   // Limit düşünce kilit çözülür
   await $.session.measure({ context: { window: 1_000_000, tokens: 700_000, percent: 70 }, rateLimits: [{ kind: 'five_hour', percentUsed: 20 }, { kind: 'seven_day', percentUsed: 30 }], changed: ['rateLimits'] })
   await clock.advance(1200)
@@ -2739,33 +2220,34 @@ test('1.1: global locks (#1, #2, #4, #12), Rule 7 boss-only bubble, #41 5-repeat
   // the picture is held steady and news is painted within 3.5 s (1.0): wait for that frame
   await clock.advance(2600)
   const srcAuth = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(srcAuth).toContain('Giriş gerekli')
+  expect(await lock()).toMatch(/Giriş/)
   expect(srcAuth).not.toContain('secret_oauth_token_123')
   await classic.Notification?.({ hook_event_name: 'Notification', notification_type: 'auth_success', message: 'ok' })
   await clock.advance(1200)
   expect(globalLoopOf(await storedWorkers($), clock.now())).toBeUndefined()
 
-  // #18 bağlam aşıldı (turn.step) → #19 PreCompact → #50 PostCompact
+  // #18 bağlam aşıldı (turn.step) → #19 sıkıştırma sürüyor → #50 bitti (v3: tek kaynak session.compact)
   const stepCall = ($ as unknown as { turn: { step: (e: Record<string, unknown>) => AsyncIterable<unknown> | Promise<unknown> } }).turn.step({ turnId: 't-ctx', index: 0, model: 'claude-opus-5-5', messages: [] })
   if (stepCall && Symbol.asyncIterator in (stepCall as object)) for await (const _ of stepCall as AsyncIterable<unknown>) void _
   else await stepCall
   await clock.advance(1200)
   expect(activeLoop((await storedWorkers($)).find(w => w.id === 'boss')?.act, clock.now())?.id).toBe('baglam-asildi')
-  await classic.PreCompact?.({ hook_event_name: 'PreCompact', trigger: 'auto', custom_instructions: null })
+  const compacting = $.session.compact({ trigger: 'auto', messages: [{ role: 'user', text: 'özet', toolUses: [] }] } as never)
   await clock.advance(1200)
   expect(activeLoop((await storedWorkers($)).find(w => w.id === 'boss')?.act, clock.now())?.id).toBe('sikistirma')
-  await classic.PostCompact?.({ hook_event_name: 'PostCompact', trigger: 'auto', compact_summary: 'done' })
+  endCompact()
+  await compacting
   await clock.advance(1200)
   expect(activeLoop((await storedWorkers($)).find(w => w.id === 'boss')?.act, clock.now())).toBeUndefined()
 
   // motion: false (prefers-reduced-motion / hareket kapalı) statik ve SVG bütçesi altında çizilir
-  const stillScene = sceneSvg({ workers: await storedWorkers($), usage: { ctxPct: 96, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 100 }], at: clock.now(), history: [96] }, turn: { active: false, steps: 0, turns: 1 }, now: clock.now(), motion: false })
-  expect(stillScene.svg).toContain('class="still"')
+  const stillScene = resim(await storedWorkers($), { usage: { ctxPct: 96, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 100 }], at: clock.now(), history: [96] }, turn: { active: false, steps: 0, turns: 1 }, now: clock.now(), motion: false })
+  expect(hareketsiz(stillScene.svg)).toBe(true)
   expect(stillScene.svg.length).toBeLessThan(131_072)
   await desk.unmount()
 })
 
-test('1.1: Cetvel 6 fault kinds and all-4-mascot hamster wheel SVG budget check', () => {
+test('1.1: Cetvel 6 fault kinds; each platform’s own figure turns the wheel (#41)', () => {
   // Cetvel 6 hata türü doğru sınıflandırılır
   const expected: Array<[keyof typeof CV_FAULT, string]> = [
     ['429', 'queue-ticket'],
@@ -2780,20 +2262,17 @@ test('1.1: Cetvel 6 fault kinds and all-4-mascot hamster wheel SVG budget check'
     expect(cls?.id).toBe(actId)
   }
 
-  // 3 karakter (#41 hamster çarkı + ekstra hatalar) tek sahnede bütçe sınırını aşmaz
+  // dört platformun figürü de #41'i kendi çizimiyle oynar; hepsi tek resimde bütçeye sığar
   const workers: Worker[] = [
     { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'running', bubble: '', detail: '', tools: 4, tokensOut: 0, since: N9, joinedAt: N9 - 60_000, model: 'claude-opus-5-5', act: applyLoop(undefined, { id: 'sonsuz-dongu', at: N9 }, N9) },
     worker9({ id: 'w-cx', n: 0, seat: 0, model: 'gpt-6.1-terra', via: 'gpt', act: applyLoop(undefined, { id: 'sonsuz-dongu', at: N9 }, N9) }),
     worker9({ id: 'w-ag', n: 1, seat: 1, model: 'gemini-4-argon-high', via: 'agy', act: applyLoop(undefined, { id: 'sonsuz-dongu', at: N9 }, N9) }),
-    worker9({ id: 'w-cx2', n: 2, seat: 2, model: 'glm-5.3', via: 'gpt', act: applyLoop(undefined, { id: 'sonsuz-dongu', at: N9 }, N9) }),
+    worker9({ id: 'w-ev', n: 2, seat: 2, model: 'glm-5.3', via: 'harici', act: applyLoop(undefined, { id: 'sonsuz-dongu', at: N9 }, N9) }),
     worker9({ id: 'w-net', n: 3, seat: 3, model: 'claude-sonnet-5-5', act: applyLoop(undefined, { id: 'ag-kopuk', at: N9 }, N9) }),
   ]
-  const out = sceneSvg({ workers, usage: { ctxPct: 92, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 85 }], at: N9, history: [92] }, turn: { active: true, steps: 2, turns: 1 }, now: N9, motion: true })
+  const out = resim(workers, { usage: { ctxPct: 92, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 85 }], at: N9, history: [92] }, turn: { active: true, steps: 2, turns: 1 }, now: N9, motion: true })
   expect(out.svg.length).toBeLessThan(131_072)
-  expect(out.svg).toContain('ac-sonsuz-dongu_turuncu')
-  expect(out.svg).toContain('ac-sonsuz-dongu_yesil')
-  expect(out.svg).toContain('ac-sonsuz-dongu_mavi')
-  expect(out.svg).toContain('ac-sonsuz-dongu_on')
+  for (const kind of ['claude', 'codex', 'yildiz', 'gezegen']) expect(out.svg).toContain(durus(kind, 'sonsuz-dongu'))
 })
 
 // —— 1.1 düzeltmeleri: yanlış-pozitifler (araç çıktısı API arızası değildir), dar grep muafiyeti, #34 sayımı,
@@ -2843,16 +2322,10 @@ test('1.1 fix: tool output is never a login lock, a 429/529, a timeout or a netw
   expect(g('cat log.txt | grep -i "ERROR"', 'Exit code 1')).toBeUndefined()
   expect(classifyError({ source: 'PostToolUseFailure', tool: 'Grep', text: 'Exit code 1: 0 matches found' })).toBeUndefined()
 
-  // #34: a call's mark between two failures does not break the streak; a result that is not a failure does
-  expect(hasConsecutiveFails([{ t: 1, id: 'code-read' }, { t: 2, f: 1 }, { t: 3, id: 'code-read' }, { t: 4, f: 1, id: 'test-tube' }, { t: 5, id: 'type-fast' }, { t: 6, f: 1 }], 3)).toBe(true)
-  expect(hasConsecutiveFails([{ t: 2, f: 1 }, { t: 3, s: 'ok' }, { t: 4, f: 1 }, { t: 5, id: 'type-fast' }, { t: 6, f: 1 }], 3)).toBe(false)
-
-  // #41: each figure runs its own colored wheel; the wheels are pixel PNG like every strip
-  for (const kind of ['turuncu', 'yesil', 'mavi'] as const) expect(stripFor('sonsuz-dongu', kind)).toBe(`sonsuz-dongu_${kind}`)
-  for (const key of ['sonsuz-dongu_turuncu', 'sonsuz-dongu_yesil', 'sonsuz-dongu_mavi']) {
-    expect(ACT_STRIPS[key]?.b64?.startsWith('iVBORw0KGgo')).toBe(true)
-    expect(ACT_STRIPS[key]?.svg).toBeUndefined()
-  }
+  // #41: each of the four mascots plays the loop with its own drawing
+  const [poz] = TEPKI_POZU[ACTS['sonsuz-dongu']?.hareket as HareketAdi]!
+  const wheels = (['claude', 'codex', 'yildiz', 'gezegen'] as const).map(kind => MASKOTLAR[kind].ciz(poz).p.join(','))
+  expect(new Set(wheels).size).toBe(4)
 })
 
 test('1.1 fix: live — no lock from a 401 curl, #34 counts each failure once, an approved agent ends the boss mirrored wait, polling is no loop', { plugins: [OKUYUCU] }, async ($, on) => {
@@ -2969,28 +2442,7 @@ test('1.1 fix: live — no lock from a 401 curl, #34 counts each failure once, a
 
 // —— 1.2: üç kat iç içe alt ajan (Claude ve Cetvel kaynaklı) ——
 
-const KONUSMA = {
-  name: 'ofis-konusma',
-  register(on: (event: 'command.run', match: { command: string }, hook: ($: { state: { get: (ref: { plugin: 'piksel-ofis'; key: 'talks' }) => Promise<{ value?: unknown }> } }) => unknown) => unknown) {
-    on('command.run', { command: 'ofis-konusma' }, async $ => {
-      const held = await $.state.get({ plugin: 'piksel-ofis', key: 'talks' })
-
-      return { text: JSON.stringify(held.value ?? null) }
-    })
-  },
-} as never
-
-async function storedTalks($: { command: { run: (e: never) => Promise<unknown> } }): Promise<Talk[]> {
-  const got = ((await ($.command.run as (e: unknown) => Promise<unknown>)({ command: 'ofis-konusma', args: '' })) as { text?: string }).text
-  const v = JSON.parse(got ?? 'null') as unknown
-  if (v && typeof v === 'object' && !Array.isArray(v) && Array.isArray((v as { value?: unknown }).value)) return (v as { value: Talk[] }).value
-
-  return Array.isArray(v) ? (v as Talk[]) : []
-}
-
-const said = (talks: readonly Talk[], kind: Talk['kind'], from: string, to: string): boolean => talks.some(t => t.kind === kind && t.from === from && t.to === to)
-
-test('1.2: three levels of Claude subagents: each sits under the one that started it, reports climb the chain, a stop at the top takes only its live branch', { plugins: [OKUYUCU, KONUSMA] }, async ($, on) => {
+test('1.2: three levels of Claude subagents: each is under the one that started it, the baton climbs the chain, a stop at the top takes only its live branch', { plugins: [OKUYUCU] }, async ($, on) => {
   const clock = mock.clock(on)
   engine(on, e => (e.tool === 'TaskStop' ? { message: 'durdu', task_id: e.task_id } : {}), true)
   on('classic.SubagentStop', () => ({}))
@@ -3017,31 +2469,21 @@ test('1.2: three levels of Claude subagents: each sits under the one that starte
   expect(a1.name).toBe('Yedek Patron')
   expect(a2.name).toBe('Yedek Patron 2')
   expect(a1.bubble.startsWith('Yedek Patron 2, ')).toBe(true)
-  let talks = await storedTalks($)
-  expect(said(talks, 'order', 'boss', 'a1') && said(talks, 'order', 'a1', 'a2') && said(talks, 'order', 'a2', 'a3')).toBe(true)
-  const term = await $.ui.mount(TERM)
-  const lines = (await term.findAll({ type: 'Text', text: /^✈ / })).map(r => r.text ?? '')
-  expect(lines).toContain('✈ Patron → Yedek Patron · Projeyi incele')
-  expect(lines).toContain('✈ Yedek Patron → Yedek Patron 2 · Testleri tara')
-  expect(lines.some(l => /^✈ Yedek Patron 2 → \S+ · Logları oku$/.test(l))).toBe(true)
-  await term.unmount()
   const desk = await $.ui.mount(DESK)
-  expect(String((await desk.find({ type: 'Svg' }))?.props.source)).toContain('3/3')
+  expect((await desk.find({ key: 'ozet' }))?.text).toMatch(/3\sçalışıyor/)
   await desk.unmount()
 
   // the deepest one finishes: its report goes to its own parent, which takes the baton
   await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a3', agent_transcript_path: '', agent_type: 'Explore', last_assistant_message: 'Loglar temiz.' } as never)
   await clock.advance(1200)
-  talks = await storedTalks($)
-  expect(said(talks, 'report', 'a3', 'a2')).toBe(true)
+
   expect((await one('a2'))?.act?.ev?.id).toBe('handoff-baton')
   expect((await one('a3'))?.activity).toBe('done')
   // then the middle one: to the top deputy
   await clock.advance(3000)
   await $.classic.SubagentStop({ stop_hook_active: false, agent_id: 'a2', agent_transcript_path: '', agent_type: 'general-purpose', last_assistant_message: 'Testler tamam.' } as never)
   await clock.advance(1200)
-  talks = await storedTalks($)
-  expect(said(talks, 'report', 'a2', 'a1')).toBe(true)
+
   expect((await one('a1'))?.act?.ev?.id).toBe('handoff-baton')
 
   // the top deputy starts another; a stop of the top deputy takes it and its live child, not the finished ones
@@ -3060,7 +2502,7 @@ test('1.2: three levels of Claude subagents: each sits under the one that starte
   for (const id of ['a2', 'a3']) expect(ws.find(x => x.id === id)?.stopped).toBeUndefined()
 })
 
-test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents nest under it, an Antigravity team nests on its own, a stopped branch comes back top-down', { plugins: [OKUYUCU, KONUSMA] }, async ($, on) => {
+test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents nest under it, an HARICI swarm nests on its own, a stopped branch comes back top-down', { plugins: [OKUYUCU] }, async ($, on) => {
   const T = Date.UTC(2026, 10, 18, 9, 0, 0)
   const clock = mock.clock(on, { now: T })
   const cv = cetvelClock(clock, T, 4000)
@@ -3084,23 +2526,23 @@ test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents 
   const CX = 'cx-0000000000004a01'
   const CX1 = 'cx-0000000000004a02'
   const CX2 = 'cx-0000000000004a03'
-  const AG = 'ag-0000000000004c01'
-  const AG1 = 'ag-0000000000004c02'
-  const AG2 = 'ag-0000000000004c03'
+  const EV = 'ev-0000000000004c01'
+  const EV1 = 'ev-0000000000004c02'
+  const EV2 = 'ev-0000000000004c03'
   const at = (k: string, extra: Record<string, unknown> = {}) => {
     const base: Record<string, Record<string, unknown>> = {
       [CX]: { platform: 'codex', ad: 'inceleme', model: 'gpt-6.1-terra', etkinlik: 'okuma', baslama: iso(started + 1000) },
       [CX1]: { platform: 'codex', ebeveyn: CX, derinlik: 1, ad: 'alt', model: 'gpt-6.1-luna', etkinlik: 'okuma', baslama: iso(started + 1500) },
       [CX2]: { platform: 'codex', ebeveyn: CX1, derinlik: 2, ad: 'torun', model: 'gpt-6.1-sol', etkinlik: 'test', baslama: iso(started + 1800) },
-      [AG]: { platform: 'antigravity', ad: 'suru', model: 'glm-5.3', etkinlik: 'web', baslama: iso(T - 100_000) },
-      [AG1]: { platform: 'antigravity', ebeveyn: AG, derinlik: 1, ad: 'arastirma', model: 'deepseek-v4.1-flash', etkinlik: 'arama', baslama: iso(T - 90_000) },
-      [AG2]: { platform: 'antigravity', ebeveyn: AG1, derinlik: 2, ad: 'ozet', model: 'glm-5.3', etkinlik: 'yazma', baslama: iso(T - 80_000) },
+      [EV]: { platform: 'harici', ad: 'suru', model: 'glm-5.3', etkinlik: 'web', baslama: iso(T - 100_000) },
+      [EV1]: { platform: 'harici', ebeveyn: EV, derinlik: 1, ad: 'arastirma', model: 'deepseek-v4.1-flash', etkinlik: 'arama', baslama: iso(T - 90_000) },
+      [EV2]: { platform: 'harici', ebeveyn: EV1, derinlik: 2, ad: 'ozet', model: 'glm-5.3', etkinlik: 'yazma', baslama: iso(T - 80_000) },
     }
 
     return { kimlik: k, durum: 'calisiyor', son_etkinlik: iso(cv.box.at), ...base[k], ...extra }
   }
   // the file lists the deepest first: parents still sit first
-  put([at(AG2), at(CX2), at(AG1), at(CX1), at(AG), at(CX)])
+  put([at(EV2), at(CX2), at(EV1), at(CX1), at(EV), at(CX)])
   await wait(4500)
 
   let ws = await desks()
@@ -3110,28 +2552,25 @@ test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents 
   expect(shell.parentId).toBe('a1')
   expect(byCv(ws, CX1)?.parentId).toBe(shell.id)
   expect(byCv(ws, CX2)?.parentId).toBe(byCv(ws, CX1)?.id)
-  expect(byCv(ws, AG)?.parentId).toBe('boss')
-  expect(byCv(ws, AG1)?.parentId).toBe(byCv(ws, AG)?.id)
-  expect(byCv(ws, AG2)?.parentId).toBe(byCv(ws, AG1)?.id)
-  let talks = await storedTalks($)
-  for (const [p, c] of [[CX, CX1], [CX1, CX2], [AG, AG1], [AG1, AG2]] as const) expect(said(talks, 'order', byCv(ws, p)?.id as string, byCv(ws, c)?.id as string)).toBe(true)
+  expect(byCv(ws, EV)?.parentId).toBe('boss')
+  expect(byCv(ws, EV1)?.parentId).toBe(byCv(ws, EV)?.id)
+  expect(byCv(ws, EV2)?.parentId).toBe(byCv(ws, EV1)?.id)
+
   const desk = await $.ui.mount(DESK)
   const source = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('7/7')
-  expect(source).toContain('ch-yesil-')
-  expect(source).toContain('ch-mavi-')
-  for (const secret of ['Gizli istem', 'kisi', CX, AG2]) expect(source).not.toContain(secret)
+  expect((await desk.find({ key: 'ozet' }))?.text).toMatch(/7\sçalışıyor/)
+  expect(source).toContain('id="codex-')
+  expect(source).toContain('id="gezegen-')
+  for (const secret of ['Gizli istem', 'kisi', CX, EV2]) expect(source).not.toContain(secret)
   await desk.unmount()
 
-  // the deepest codex finishes: its report goes to its parent's desk
-  put([at(AG2), at(CX2, { durum: 'bitti' }), at(AG1), at(CX1), at(AG), at(CX)])
+  // the deepest codex finishes
+  put([at(EV2), at(CX2, { durum: 'bitti' }), at(EV1), at(CX1), at(EV), at(CX)])
   await wait(3500)
-  talks = await storedTalks($)
   ws = await desks()
-  expect(said(talks, 'report', byCv(ws, CX2)?.id as string, byCv(ws, CX1)?.id as string)).toBe(true)
   expect(byCv(ws, CX2)?.activity).toBe('done')
 
-  // the Claude agent is stopped: its codex desk and the live subagent stop with it, neutral; the Antigravity team works on
+  // the Claude agent is stopped: its codex desk and the live subagent stop with it, neutral; HARICI works on
   await looseTool($).call({ tool: 'TaskStop', task_id: 'a1' })
   await wait(1200)
   ws = await desks()
@@ -3141,17 +2580,17 @@ test('1.2: three levels from Cetvel: a Claude agent’s codex and its subagents 
   }
   expect(ws.find(w => w.id === 'a1')?.stopped).toBe(1)
   expect(byCv(ws, CX2)?.stopped).toBeUndefined()
-  for (const k of [AG, AG1, AG2]) expect(byCv(ws, k)?.endedAt).toBeUndefined()
+  for (const k of [EV, EV1, EV2]) expect(byCv(ws, k)?.endedAt).toBeUndefined()
   // Cetvel writes the stopped codex's subagent on again: while the desk above it is the stopped one, it stays stopped
-  put([at(AG2), at(CX2, { durum: 'bitti' }), at(AG1), at(CX1, { etkinlik: 'yazma' }), at(AG), at(CX)])
+  put([at(EV2), at(CX2, { durum: 'bitti' }), at(EV1), at(CX1, { etkinlik: 'yazma' }), at(EV), at(CX)])
   await wait(3500)
   ws = await desks()
   expect(byCv(ws, CX1)?.stopped).toBe(1)
   expect(byCv(ws, CX1)?.bubble).toBe('Durduruldu')
-  for (const k of [AG, AG1, AG2]) expect(byCv(ws, k)?.endedAt).toBeUndefined()
+  for (const k of [EV, EV1, EV2]) expect(byCv(ws, k)?.endedAt).toBeUndefined()
 })
 
-test('1.2: a Cetvel subagent seen before its parent sits under the boss, and moves under its parent once the parent sits down', { plugins: [OKUYUCU, KONUSMA] }, async ($, on) => {
+test('1.2: a Cetvel subagent seen before its parent sits under the boss, and moves under its parent once the parent sits down', { plugins: [OKUYUCU] }, async ($, on) => {
   const T = Date.UTC(2026, 10, 18, 11, 0, 0)
   const clock = mock.clock(on, { now: T })
   const cv = cetvelClock(clock, T, 5000)
@@ -3205,7 +2644,9 @@ test('1.2: the second slice is read from its own signal: hook codes and API text
   // #20: the exact code
   expect(c({ source: 'StopFailure', code: 'max_output_tokens', text: '' })).toMatchObject({ id: 'cikti-siniri', kind: 'ev', prio: 48 })
   // #28: the notification's own type (an approval stays #27); words in a message do not ask
-  for (const nt of ['idle_prompt', 'agent_needs_input', 'elicitation_dialog', 'elicitation_url_dialog']) expect(c({ source: 'Notification', code: nt })).toMatchObject({ id: 'soru-bekle', kind: 'loop', prio: 83 })
+  // (v3: an idle prompt only says the work is over; it asks nothing)
+  expect(c({ source: 'Notification', code: 'idle_prompt' })).toBeUndefined()
+  for (const nt of ['agent_needs_input', 'elicitation_dialog', 'elicitation_url_dialog']) expect(c({ source: 'Notification', code: nt })).toMatchObject({ id: 'soru-bekle', kind: 'loop', prio: 83 })
   expect(c({ source: 'Notification', code: 'permission_prompt' })?.id).toBe('izin-bekle')
   expect(c({ source: 'Notification', code: 'other', text: 'Claude needs your input: idle_prompt elicitation' })).toBeUndefined()
   // #40: a shell call that ran to its own limit (its time, not its text); #36: a build command that failed
@@ -3237,7 +2678,7 @@ test('1.2: the second slice is read from its own signal: hook codes and API text
   expect(activeLoop(applyLoop(lock, { id: 'kota-haftalik', at: N9 + 2 }, N9 + 2), N9 + 3)?.id).toBe('kota-haftalik')
   // waits have no end of their own (30 min on they doze); the one-offs have the catalog's length
   for (const id of ['soru-bekle', 'kredi-bitti', 'alt-ajan-yok']) {
-    expect(isWaitLoop(id)).toBe(true)
+
     const w = applyLoop(undefined, { id, at: N9 }, N9).loops?.[0]
     expect(w?.until).toBeUndefined()
     expect(w?.lowAt).toBe(N9 + 1_800_000)
@@ -3245,47 +2686,30 @@ test('1.2: the second slice is read from its own signal: hook codes and API text
   expect([evDuration('sunucu-500'), evDuration('derleme-hata'), evDuration('komut-zaman-asimi'), evDuration('alt-ajan-dustu'), evDuration('cok-buyuk-413'), evDuration('cikti-siniri'), evDuration('baglam-asildi')]).toEqual([2000, 2000, 2000, 2200, 2200, 2500, 2500])
 })
 
-test('1.2: the second slice’s strips are pixel PNGs in the office’s size, every entry has a short Turkish label, and no one-off loops on', () => {
+test('1.2: the second slice’s motions are the figure’s own drawings, every entry has a short Turkish label, and a one-off ends', () => {
   for (const id of SLICE2) {
     const e = ACTS[id]
     expect(e).toBeDefined()
     const label = ACT_LABEL[id] ?? ''
     expect(label.length > 0 && label.length <= 16).toBe(true)
-    const s = ACT_STRIPS[e?.strip.def ?? '']
-    expect(s?.b64?.startsWith('iVBORw0KGgo')).toBe(true)
-    expect(s?.svg).toBeUndefined()
-    expect((s?.fw ?? 99) <= 40 && (s?.fh ?? 99) <= 40 && (s?.n ?? 0) >= 4).toBe(true)
+    const h = e?.hareket ?? 'dur'
+    // every motion but plain rest has its own pose on the figure
+    expect([id, h === 'dinlen' || TEPKI_POZU[h] !== undefined]).toEqual([id, true])
   }
-  // #44 looks through the periscope the office already has
-  expect(ACTS['alt-ajan-yok']?.strip.def).toBe('periscope')
-  // TEK: the strip plays once and the body stops; DÖNGÜ: it runs while the state lasts
-  for (const e of Object.values(ACTS)) {
-    if (e.once) expect(e.body?.count === 'infinite').toBe(false)
-    // a one-off that is drawn as a loop stays short (the exit walk never becomes a loop)
-    if (e.once && LOOP_ACTS.has(e.id)) expect(evDuration(e.id)).toBeLessThanOrEqual(10_000)
-    // an olay that is not a one-off plays as a loop (no loop is left without its loop path)
-    if (e.cls === 'olay' && !e.once && e.role === 'ana') expect(LOOP_ACTS.has(e.id)).toBe(true)
-  }
-  for (const id of ['sunucu-500', 'derleme-hata', 'komut-zaman-asimi', 'alt-ajan-dustu', 'cok-buyuk-413', 'cikti-siniri']) {
-    expect(ACTS[id]?.once).toBe(true)
-    expect(LOOP_ACTS.has(id)).toBe(false)
-  }
-  for (const id of ['soru-bekle', 'kredi-bitti', 'alt-ajan-yok']) {
-    expect(ACTS[id]?.once).toBe(false)
-    expect(LOOP_ACTS.has(id)).toBe(true)
-  }
-  // a borrowed body motion brings its keyframes along (the quota sleeper used to stand still)
-  const st = applyLoop(undefined, { id: 'kota-oturum', at: N9, global: true }, N9)
-  const boss: Worker = { id: 'boss', n: -1, name: 'Patron', role: 'Patron', task: '', color: '#D97757', seat: -1, activity: 'idle', bubble: '', detail: '', tools: 4, tokensOut: 0, since: N9, joinedAt: N9 - 60_000, model: 'claude-opus-5-5', act: st }
-  const usage = { ctxPct: 40, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 100 }], at: N9, history: [40] }
-  const out = sceneSvg({ workers: [boss, worker9({ id: 'w1', n: 0, seat: 0, model: 'claude-sonnet-5-5' })], usage, turn: { active: false, steps: 0, turns: 1 }, now: N9, motion: true })
-  expect(out.svg).toContain('@keyframes acb-nap-zzz')
-  expect(out.svg.length).toBeLessThan(131_072)
-  // #44's periscope plays its own ping-pong frames under its own name
-  const look = sceneSvg({ workers: [{ ...boss, act: undefined }, worker9({ id: 'w1', n: 0, seat: 0, model: 'claude-sonnet-5-5', act: applyLoop(undefined, { id: 'alt-ajan-yok', at: N9 }, N9) })], usage: { ...usage, limits: [{ kind: 'five_hour', pct: 10 }] }, turn: { active: false, steps: 0, turns: 1 }, now: N9, motion: true })
-  expect(look.svg).toContain('ac-periscope')
-  expect(look.svg).toContain('@keyframes acf-alt-ajan-yok')
-  expect(look.svg).toContain('@keyframes acb-alt-ajan-yok')
+  // TEK: it is over by itself, within ten seconds; DÖNGÜ: it lasts while the state lasts
+  for (const e of Object.values(ACTS)) if (e.once) expect([e.id, evDuration(e.id) > 0 && evDuration(e.id) <= 10_000]).toEqual([e.id, true])
+  for (const id of ['sunucu-500', 'derleme-hata', 'komut-zaman-asimi', 'alt-ajan-dustu', 'cok-buyuk-413', 'cikti-siniri']) expect(ACTS[id]?.once).toBe(true)
+  for (const id of ['soru-bekle', 'kredi-bitti', 'alt-ajan-yok']) expect(ACTS[id]?.once).toBe(false)
+  // the motion on the figure brings its drawing along: the one the quota stopped, and #44 who looks out for its agent
+  const boss = worker9({ id: 'boss', n: -1, name: 'Patron', role: 'Patron', seat: -1, activity: 'idle', model: 'claude-opus-5-5' })
+  const kota = resim([{ ...boss, act: applyLoop(undefined, { id: 'kota-oturum', at: N9, global: true }, N9) }, worker9({ id: 'w1', activity: 'idle' })], {
+    usage: { ctxPct: 40, ctxWindow: 1_000_000, limits: [{ kind: 'five_hour', pct: 100 }], at: N9, history: [40] },
+    turn: { active: false, steps: 0, turns: 1 },
+  })
+  expect(kota.svg).toContain(durus('claude', 'kota-oturum'))
+  const look = resim([boss, worker9({ id: 'w1', act: applyLoop(undefined, { id: 'alt-ajan-yok', at: N9 }, N9) })])
+  expect(look.svg).toContain(durus('claude', 'alt-ajan-yok'))
+  expect(kota.svg.length + look.svg.length).toBeLessThan(131_072)
 })
 
 test('1.2: live — a question waits until the next prompt, billing locks the office until an answer, a 500, a cut-off answer and a too-big request play once', { plugins: [OKUYUCU] }, async ($, on) => {
@@ -3297,22 +2721,30 @@ test('1.2: live — a question waits until the next prompt, billing locks the of
   const classic = $.classic as unknown as Record<string, (e: unknown) => Promise<unknown>>
   const boss = async () => (await storedWorkers($)).find(w => w.id === 'boss')
   // the pane is looked at when there is news (its frame is held a moment, then painted)
+  let cagri = ''
+  let kilit = ''
   const svgNow = async () => {
     const desk = await $.ui.mount(DESK)
     await clock.advance(3600)
     const src = String((await desk.find({ type: 'Svg' }))?.props.source)
+    cagri = (await desk.find({ key: 'cagri' }))?.text ?? ''
+    kilit = (await desk.find({ key: 'kilit' }))?.text ?? ''
     await desk.unmount()
     return src
   }
 
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  // #28: an idle prompt; the boss waits with its question mark; the next prompt answers it
+  // v3: an idle prompt is no question (nobody asked anything), whenever it comes
   await classic.Notification?.({ hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' })
+  await clock.advance(1200)
+  expect(activeLoop((await boss())?.act, clock.now())).toBeUndefined()
+  // #28: a question; the boss waits with its question mark; the next prompt answers it
+  await classic.Notification?.({ hook_event_name: 'Notification', notification_type: 'agent_needs_input', message: 'Claude is waiting for your input' })
   await clock.advance(1200)
   expect(activeLoop((await boss())?.act, clock.now())?.id).toBe('soru-bekle')
   let src = await svgNow()
-  expect(src).toContain('ac-soru-bekle')
-  expect(src).toContain('Cevabını bekliyorum')
+  expect(src).toContain(durus('claude', 'soru-bekle'))
+  expect(cagri).toMatch(/Patron.*Sorusuna yanıt bekliyor/)
   // an approval asked meanwhile is the louder one, and its words stay
   await classic.Notification?.({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'x' })
   await classic.Notification?.({ hook_event_name: 'Notification', notification_type: 'elicitation_dialog', message: 'x' })
@@ -3331,8 +2763,9 @@ test('1.2: live — a question waits until the next prompt, billing locks the of
   await clock.advance(1200)
   expect(globalLoopOf(await storedWorkers($), clock.now())?.id).toBe('kredi-bitti')
   src = await svgNow()
-  expect(src).toContain('ac-kredi-bitti')
-  expect(src).toContain('Kasa boş')
+  expect(kilit).toMatch(/Kredi/)
+  // every light is out and everyone sleeps while the office is locked
+  expect(src).toContain('id="claude-uyu"')
   expect(src).not.toContain('secret-acct-77')
   await $.turn.complete({ turnId: 't-q', answer: 'tamam', reason: 'answer', isAborted: false, durationMs: 1000 } as never)
   await clock.advance(1200)
@@ -3359,7 +2792,7 @@ test('1.2: live — a question waits until the next prompt, billing locks the of
   for (const secret of ['secret-500', 'secret-413', 'secret-acct-77']) expect(stored).not.toContain(secret)
 })
 
-test('1.2: live — a subagent whose turn ends in an API error drops with a puff, tells its parent, and a later stop does not make it a success', { plugins: [OKUYUCU, KONUSMA] }, async ($, on) => {
+test('1.2: live — a subagent whose turn ends in an API error drops with a puff, tells its parent, and a later stop does not make it a success', { plugins: [OKUYUCU] }, async ($, on) => {
   const clock = mock.clock(on)
   let listed: unknown[] = []
   engine(on, {}, true, () => listed)
@@ -3383,7 +2816,7 @@ test('1.2: live — a subagent whose turn ends in an API error drops with a puff
   expect(a2?.act?.ev?.id).toBe('sunucu-500')
   expect(a2?.act?.evQ?.map(x => x.id)).toContain('alt-ajan-dustu')
   expect(globalLoopOf(await storedWorkers($), clock.now())).toBeUndefined()
-  expect((await storedTalks($)).some(t => t.kind === 'report' && t.from === 'a2' && t.to === 'a1' && t.text === 'Hatayla düştüm')).toBe(true)
+
   await clock.advance(2400)
   a2 = await one('a2')
   expect(pruneAct(a2?.act, clock.now()).state.ev?.id).toBe('alt-ajan-dustu')
@@ -3418,8 +2851,7 @@ test('1.2: live — a quiet subagent is looked for through the periscope until e
   const desk = await $.ui.mount(DESK)
   await clock.advance(3600)
   const src = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(src).toContain('ac-periscope')
-  expect(src).toContain('acf-alt-ajan-yok')
+  expect(src).toContain(durus('claude', 'alt-ajan-yok'))
   await desk.unmount()
   // one speaks: the other is still quiet, the look goes on; the other ends: the look ends (no celebration of its own)
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/c.ts', agentId: 'a1' })
@@ -3634,16 +3066,6 @@ for (const [no, id, prio, signal] of KALAN_SINYALLER) {
   })
 }
 
-test('1.3: #17 bağlam uyarısı eşikte başlar, ölçüm düşünce söner; üst engel kazanır', () => {
-  const w = worker9({ activity: 'writing', act: { id: 'type-fast', at: N9, seen: N9 } })
-  const view = (pct: number) => actView(w, ctx9({ isBoss: true, ctxPct: pct }))
-  expect(view(89).main?.id).toBe('type-fast')
-  expect(view(90).main?.id).toBe('baglam-uyari')
-  expect(view(99).main?.id).toBe('baglam-uyari')
-  expect(view(40).main?.id).toBe('type-fast')
-  expect(actView({ ...w, act: applyLoop(w.act, { id: 'sikistirma', at: N9 }, N9) }, ctx9({ isBoss: true, ctxPct: 99 })).main?.id).toBe('sikistirma')
-})
-
 test('1.3: #26 uzun düşünme 30 saniye sessizlikte döner, üç dakikada kahve olur; akış/araç/durum bitirir', () => {
   const w = worker9({ activity: 'thinking', since: N9, streamAt: N9, act: { id: 'type-fast', at: N9, seen: N9 } })
   expect(actView(w, ctx9({ now: N9 + 29_999 })).main?.id).toBe('type-fast')
@@ -3653,17 +3075,6 @@ test('1.3: #26 uzun düşünme 30 saniye sessizlikte döner, üç dakikada kahve
   expect(actView({ ...w, activity: 'running' }, ctx9({ now: N9 + 31_000 })).main?.id).not.toBe('uzun-dusunme')
   expect(actView({ ...w, streamAt: undefined }, ctx9({ now: N9 + 31_000 })).main?.id).not.toBe('uzun-dusunme')
   expect(actView({ ...w, act: applyLoop(w.act, { id: 'izin-bekle', at: N9 }, N9) }, ctx9({ now: N9 + 31_000 })).main?.id).toBe('izin-bekle')
-})
-
-test('1.3: #49 kota az uyarısı ölçüme bağlıdır, yüzde 90 altına inince biter ve kilide yenilir', () => {
-  const w = worker9({ activity: 'writing', act: { id: 'type-fast', at: N9, seen: N9 } })
-  const view = (pct?: number) => actView(w, ctx9({ limitPct: pct }))
-  expect(view().main?.id).toBe('type-fast')
-  expect(view(89).main?.id).toBe('type-fast')
-  expect(view(90).main?.id).toBe('kota-az')
-  expect(view(99).main?.id).toBe('kota-az')
-  expect(view(10).main?.id).toBe('type-fast')
-  expect(actView(w, ctx9({ limitPct: 99, globalLoop: { id: 'kota-oturum', at: N9 } })).main?.id).toBe('kota-oturum')
 })
 
 test('1.3: #34 tekrarlı hatada tekil olaylar bastırılır, #41 üstündür ve çözülünce saklanan döngü döner', () => {
@@ -3718,26 +3129,25 @@ test('1.3: yeni desenler sıradan araç çıktısında tetiklenmez; yapısal kod
   expect(classifyError({ source: 'PostToolUseFailure', tool: 'Bash', cmd: 'rg needle .', exitCode: 1 })).toBeUndefined()
 })
 
-test('1.3: yeni şeritler üç karakterde yerleşir; karma 26 masa ve hareketsiz görünüm SVG bütçesindedir', () => {
-  const ids = KALAN_SINYALLER.map(([, id]) => id).concat(['baglam-uyari', 'kota-az', 'uzun-dusunme', 'model-gecis'])
-  for (const kind of ['turuncu', 'yesil', 'mavi'] as const) {
+test('1.3: yeni hareketler her ailede çizilir; karma 26 kişi ve hareketsiz görünüm SVG bütçesindedir', () => {
+  const ids = KALAN_SINYALLER.map(([, id]) => id).concat(['uzun-dusunme', 'model-gecis'])
+  for (const kind of ['claude', 'codex', 'yildiz', 'gezegen', 'robot'] as const) {
     for (const id of ids) {
-      const s = ACT_STRIPS[stripFor(id, kind)]
-      expect([id, kind, Boolean(s?.b64 || s?.svg)]).toEqual([id, kind, true])
-      if (id !== 'shield-guard' && id !== 'zaman-asimi') expect([id, Boolean(s?.b64)]).toEqual([id, true])
-      expect(ACTS[id]?.ao[kind]?.length).toBe(2)
+      // v3: every id plays as a motion of the figure itself, in each family's own drawing
+      const e = ACTS[id]
+      const p = TEPKI_POZU[e?.hareket ?? 'dur']?.[0]
+      expect([id, kind, p !== undefined && MASKOTLAR[kind].ciz(p).p.some(Boolean)]).toEqual([id, kind, true])
+      expect([id, e?.hareket !== undefined && e.hareket !== 'dur']).toEqual([id, true])
     }
   }
   const workers = crew(25).map((w, i) => ({ ...w, activity: 'writing' as Activity, act: pushEvWithRules(w.act, ids[i % ids.length]!, N9) }))
   for (const motion of [true, false]) {
-    const scene = sceneSvg({ workers, usage: { ctxWindow: 1_000_000, limits: [], at: N9, history: [] }, turn: { active: true, steps: 1, turns: 1 }, now: N9 + 100, motion })
+    const scene = resim(workers, { usage: { ctxWindow: 1_000_000, limits: [], at: N9, history: [] }, turn: { active: true, steps: 1, turns: 1 }, now: N9 + 100, motion })
     expect(scene.svg.length).toBeLessThan(131_072)
-    const defined = new Set([...scene.svg.matchAll(/id="(ac-[^"]+)"/g)].map(m => m[1]))
-    for (const ref of scene.svg.matchAll(/href="#(ac-[^"]+)"/g)) expect(defined.has(ref[1])).toBe(true)
+    const defined = new Set([...scene.svg.matchAll(/ id="([^"]+)"/g)].map(m => m[1]))
+    for (const ref of scene.svg.matchAll(/href="#([^"]+)"/g)) expect(defined.has(ref[1])).toBe(true)
     if (!motion) {
-      expect(scene.svg).toContain('class="still"')
-      expect(scene.svg).toContain('.still *{animation:none!important}')
-      expect(scene.svg).not.toMatch(/animation:acb-/)
+      expect(hareketsiz(scene.svg)).toBe(true)
     }
   }
 })
@@ -3814,7 +3224,6 @@ test('1.3: live yapısal araç hataları, tek test olayı ve #34 başarıda kapa
   expect(globalLoopOf(await storedWorkers($), clock.now())).toBeUndefined()
   expect(JSON.stringify(await storedWorkers($))).not.toContain('secret-output')
 })
-
 
 // ———— 2.3: ajan sayısı hatası, Codex günlükleri, genel model ayrıştırıcı, sayaç, maliyet, dil ————
 
@@ -3927,7 +3336,7 @@ test('2.3: Codex günlükleri (~/.codex/sessions) Codex olarak masaya oturur: mo
   expect(rows.join(' | ')).toMatch(/GPT-6\.2 Terra · orta.*Komut çalıştırıyor/)
   const desk = await $.ui.mount(DESK)
   const source = String((await desk.find({ type: 'Svg' }))?.props.source)
-  expect(source).toContain('ch-yesil-')
+  expect(source).toContain('id="codex-')
   for (const secret of ['GIZLI', 'kisi', UUID_P, UUID_C]) expect(source).not.toContain(secret)
   await desk.unmount()
   // the child's turn ends: it finishes (Codex's own log says so) and leaves; the parent still works
@@ -3936,7 +3345,7 @@ test('2.3: Codex günlükleri (~/.codex/sessions) Codex olarak masaya oturur: mo
   // (a changed log is read again after a few seconds at most)
   await clock.advance(12_000)
   rows = await teamRows($)
-  expect(rows.join(' | ')).toMatch(/GPT-6\.2 Terra.*Bitirdi/)
+  expect(rows.join(' | ')).toMatch(/GPT-6\.2 Terra.*Bitti/)
   await clock.advance(20_000)
   rows = await teamRows($)
   expect(rows.filter(r => /Terra/.test(r))).toHaveLength(0)
@@ -3987,8 +3396,8 @@ test('2.3: yeni model adları sabit liste olmadan tanınır (gpt-6.2-sol, gpt-7-
     ['claude-opus-6-1', 'Opus 6.1', 'claude'],
     ['claude-sonnet-5-5', 'Sonnet 5.5', 'claude'],
     ['claude-orion-5-1', 'Orion 5.1', 'claude'],
-    ['glm-6', 'GLM-6', 'claude'],
-    ['deepseek-v5', 'DeepSeek V5', 'claude'],
+    ['glm-6', 'GLM-6', 'harici'],
+    ['deepseek-v5', 'DeepSeek V5', 'harici'],
   ]
   for (const [id, label, mascot] of cases) {
     expect(modelLabel(id)).toBe(label)
@@ -4031,7 +3440,7 @@ test('2.3: Codex günlüğü okuyucu yalnız yapıyı alır: model, efor, tur du
   expect(dayFolders(Date.UTC(2026, 10, 16, 22, 0, 0))[0]).toBe('2026/11/17')
 })
 
-test('2.3: patronun yanında toplu sayaç: çalışan alt ajan sayısı, platform kırılımıyla ve etiketle (TR ve EN); biten sayılmaz', async ($, on) => {
+test('2.3: özet satırı çalışanları platform ayırmadan sayar; biten, ayrılan, boştaki ve patron sayılmaz (TR ve EN)', async ($, on) => {
   const T = Date.UTC(2026, 10, 16, 9, 0, 0)
   const clock = mock.clock(on, { now: T })
   let listed: Array<{ id: string; description: string; type: string; status: string }> = []
@@ -4044,22 +3453,22 @@ test('2.3: patronun yanında toplu sayaç: çalışan alt ajan sayısı, platfor
   listed = [{ id: 'a1', description: 'A', type: 'Explore', status: 'running' }]
   await clock.advance(3500)
   const ui = await $.ui.mount(DESK)
-  const src = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(await src()).toMatch(/ALT AJAN 3 · Claude 1 · Codex 2 · Antigravity 0/)
-  // the English wording on the same desk
+  expect((await ui.find({ key: 'ozet' }))?.text).toMatch(/3\sçalışıyor/)
   await ui.press({ key: 'settings' })
   await ui.press({ key: 'lang' })
   await clock.advance(2500)
-  expect(await src()).toMatch(/SUBAGENTS 3 · Claude 1 · Codex 2 · Antigravity 0/)
+  expect((await ui.find({ key: 'ozet' }))?.text).toMatch(/3\sworking/)
   await ui.unmount()
-  // the counting itself: finished and leaving desks, idle teammates and the boss are not at work
-  const w = (id: string, o: Partial<Worker> = {}) => ({ id, activity: 'running' as const, ...o }) as Worker
-  expect(agentCounts([w('boss'), w('a'), w('b', { via: 'gpt' }), w('c', { via: 'agy' }), w('d', { via: 'gpt' }), w('e', { endedAt: 5 }), w('f', { activity: 'leaving' as never }), w('g', { activity: 'idle' as never })])).toEqual({ claude: 1, codex: 2, agy: 1, total: 4 })
-  expect(agentCounter([w('a'), w('b', { via: 'gpt' })])[2]).toBe('ALT AJAN 2')
+  // the counting itself: finished and leaving people, idle teammates and the boss are not at work
+  const w = (id: string, o: Partial<Worker> = {}) => worker9({ id, activity: 'running', ...o })
+  const o = ozetOf([w('boss'), w('a'), w('b', { via: 'gpt' }), w('c', { via: 'agy' }), w('d', { via: 'harici' }), w('e', { endedAt: 5 }), w('f', { activity: 'leaving' }), w('g', { activity: 'idle' })], N9)
+  expect([o.calisan, o.bosta, o.takilan, o.bekleyen.length]).toEqual([4, 1, 0, 0])
 })
 
 test('2.3: fiyat tablosu tek yerde, resmî sayfadan doğrulanmış değerlerle; model sürümü ayrıştırma ve tahmini fiyat', () => {
-  expect(PRICE_DATE).toBe('2026-12-06')
+  expect(PRICE_DATE).toBe('2026-12-22')
+  expect(PRICES['opus-5.6']).toEqual({ in: 4, w5: 5, w1: 8, r: 0.2, out: 20 })
+  expect(PRICES['sonnet-5.6']).toEqual({ in: 2, w5: 2.5, w1: 4, r: 0.1, out: 10 })
   expect(PRICES['opus-5.5']).toEqual({ in: 4, w5: 5, w1: 8, r: 0.2, out: 20 })
   expect(PRICES['sonnet-5.5']).toEqual({ in: 2, w5: 2.5, w1: 4, r: 0.1, out: 10 })
   expect(PRICES['haiku-5.5']).toEqual({ in: 0.1, w5: 0.125, w1: 0.2, r: 0.01, out: 0.5 })
@@ -4071,11 +3480,13 @@ test('2.3: fiyat tablosu tek yerde, resmî sayfadan doğrulanmış değerlerle; 
   expect(parseModel('claude-3-5-sonnet-20241022')).toEqual({ family: 'sonnet', version: '3.5' })
   expect(parseModel('gpt-7')).toBeUndefined()
   expect(priceOf('claude-sonnet-5-5')).toEqual({ price: PRICES['sonnet-5.5'], exact: true })
+  expect(priceOf('claude-opus-5-6')).toEqual({ price: PRICES['opus-5.6'], exact: true })
+  expect(priceOf('claude-sonnet-5-6')?.exact).toBe(true)
   // the Haiku 5.5 long prompt tier; the other models have none
   expect(priceOf('claude-haiku-5-5', true)?.price).toEqual(PRICES['haiku-5.5:uzun'])
   expect(priceOf('claude-opus-5-5', true)?.price).toEqual(PRICES['opus-5.5'])
   // a version not in the table takes the nearest one below it, and says it is an estimate
-  expect(priceOf('claude-opus-6')).toEqual({ price: PRICES['opus-5.5'], exact: false })
+  expect(priceOf('claude-opus-6')).toEqual({ price: PRICES['opus-5.6'], exact: false })
   expect(priceOf('claude-opus-4-9')?.exact).toBe(false)
   expect(priceOf('baska-model')).toBeUndefined()
   // each token kind at its own price: 1M of each on Opus 5.5 = 4 + 20 + 5 + 8 + 0.2
@@ -4155,7 +3566,7 @@ test('2.3: maliyet birleştirme: tarama toplamları dolara çevrilir; taze Kadra
   expect(usdText(undefined)).toBe('—')
 })
 
-test('2.3: Maliyet sekmesi: dört etiketli değer, kaynak ve uyarılar; Türkçe varsayılan, İngilizce seçilebilir; tarama yoksa sessizce düşer', { timeoutMs: 30_000 }, async ($, on) => {
+test('2.3: Sayaçlar sekmesinde maliyet: dört etiketli değer, kaynak ve uyarılar; Türkçe varsayılan, İngilizce seçilebilir; tarama yoksa sessizce düşer', { timeoutMs: 30_000 }, async ($, on) => {
   const T = Date.UTC(2026, 11, 6, 9, 30)
   const clock = mock.clock(on, { now: T })
   const tok = (o: Partial<Record<'i' | 'o' | 'w5' | 'w1' | 'r' | 'n', number>>) => ({ i: 0, o: 0, w5: 0, w1: 0, r: 0, n: 1, ...o })
@@ -4173,33 +3584,29 @@ test('2.3: Maliyet sekmesi: dört etiketli değer, kaynak ve uyarılar; Türkçe
   await clock.advance(6000)
   expect(ran).toBe(true)
   const ui = await $.ui.mount(DESK)
-  await ui.press({ key: 'tab-maliyet' })
+  await ui.press({ key: 'tab-sayac' })
   const text = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '')
   let all = (await text()).join(' | ')
-  expect(all).toMatch(/Maliyet · API karşılığı \(USD\)/)
+  expect(all).toMatch(/Maliyet \| API karşılığı, USD/)
   expect(all).toMatch(/Bu sohbet.*\$10\.00/)
   expect(all).toMatch(/Bugün \(tüm Claude\).*\$20\.00/)
   expect(all).toMatch(/Bu hafta.*\$40\.00/)
   expect(all).toMatch(/Bu ay.*\$60\.00/)
-  expect(all).toMatch(/Pazar 10:00/)
+  expect(all).toMatch(/Haftanın başlangıcı: 06\.12 10:00/)
   expect(all).toMatch(/API’den alsaydın/)
   expect(all).not.toMatch(/Günlük taraması çalışmadı/)
-  // the same four figures feed the scoreboard of the office picture
-  await ui.press({ key: 'tab-ofis' })
-  const src = String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(src).toContain('$20.00')
-  expect(src).toContain('$10.00')
-  await ui.press({ key: 'tab-maliyet' })
+  // today is said once, by one source: no second figure anywhere in the pane
+  expect(all.match(/Bugün/g)).toHaveLength(1)
   // English, and every label of the tab turns with it
   await ui.press({ key: 'settings' })
   await ui.press({ key: 'lang' })
   all = (await text()).join(' | ')
-  expect(all).toMatch(/Cost · API-equivalent \(USD\)/)
+  expect(all).toMatch(/Cost \| API equivalent, USD/)
   expect(all).toMatch(/This chat/)
   expect(all).toMatch(/Today \(all Claude\)/)
   expect(all).toMatch(/This week/)
   expect(all).toMatch(/This month/)
-  expect(all).toMatch(/renews Sunday 10:00/)
+  expect(all).toMatch(/The week counts from 06\.12 10:00/)
   expect(all).not.toMatch(/Bu sohbet|Maliyet/)
   await ui.unmount()
 })
@@ -4210,7 +3617,7 @@ test('2.3: tarama çalışmazsa (Node yok) Maliyet sekmesi uyarır, motorun kend
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(6000)
   const ui = await $.ui.mount(DESK)
-  await ui.press({ key: 'tab-maliyet' })
+  await ui.press({ key: 'tab-sayac' })
   const all = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')
   expect(all).toMatch(/Günlük taraması çalışmadı/)
   expect(all).toMatch(/Bu sohbet.*\$4\.20/)
@@ -4226,19 +3633,22 @@ test('2.3: dar (~380 px) ve geniş panelde araç çubuğu sarar, sekmeler ve aya
   for (const cols of [22, 160]) {
     const ui = await $.ui.mount({ ...DESK, props: { ...DESK.props, bodyColumns: cols } } as never)
     const tabs = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.label))
-    expect(tabs.some(l => /^Genel/.test(l))).toBe(true)
-    expect(tabs.some(l => /^Maliyet/.test(l))).toBe(true)
+    expect(tabs.some(l => /^Ofis/.test(l))).toBe(true)
+    expect(tabs.some(l => /^Sayaçlar/.test(l))).toBe(true)
     if (!(await ui.find({ key: 'lang' }))) await ui.press({ key: 'settings' })
     await ui.press({ key: 'lang' })
     const en = (await ui.findAll({ type: 'Button' })).map(b => String(b.props.label))
     expect(en.some(l => /^Office/.test(l))).toBe(true)
-    expect(en.some(l => /^Cost/.test(l))).toBe(true)
+    expect(en.some(l => /^Meters/.test(l))).toBe(true)
     expect(en.some(l => /Language: English/.test(l))).toBe(true)
-    expect(en.join(' ')).not.toMatch(/Genel|Ayarlar|Bağlam|Maliyet/)
+    expect(en.join(' ')).not.toMatch(/Ofis|Ayarlar|Sayaçlar|Hareket|Boyut/)
     const hud = await ui.find({ type: 'Svg' })
-    expect(Number(hud?.props.width)).toBe(Math.max(260, cols * 8 - 40))
-    // back to Turkish for the next width
-    await ui.press({ key: 'lang' })
+    expect(Number(hud?.props.width)).toBe(olcuOf(cols, DESK.props.scroll.bodyRows, 1).sahneEn)
+    // 3.1: beş dil var; düğme sırayla gezer ve Türkçeye döner
+    for (const dilAdi of [/^Sprache: Deutsch/, /^Idioma: Español/, /^Langue : Français/, /^Dil: Türkçe/]) {
+      await ui.press({ key: 'lang' })
+      expect(String((await ui.find({ key: 'lang' }))?.props.label)).toMatch(dilAdi)
+    }
     await ui.unmount()
   }
 })
@@ -4247,25 +3657,24 @@ test('2.3: İngilizce: sözlük kendi çevirisine dokunmaz, parçalı ve numaral
   setLang('en')
   try {
     for (const [tr, en] of Object.entries(SOZLUK)) expect(L(en)).toBe(en === tr ? tr : en)
-    expect(L('BUGÜN')).toBe('TODAY')
+    expect(L('Mesajlar')).toBe('Messages')
     expect(L('GPT-6.2 Sol · çok yüksek')).toBe('GPT-6.2 Sol · very high')
     expect(L('Dış Uzman 2')).toBe('Outside Expert 2')
     expect(L('Kod yazıyor')).toBe('Writing code')
     expect(L('GPT-6.2 Sol · çok yüksek · Yazıyor')).toBe('GPT-6.2 Sol · very high · Writing')
     expect(L('Hatayla düştü!')).toBe('Fell with an error!')
-    expect(L('3 araç')).toBe('3 tools')
+    // a title that is called out is translated, the job's own words are not
+    expect(L('Yazılımcı, Raporu yaz!')).toBe('Developer, Raporu yaz!')
     expect(L('benim.ts')).toBe('benim.ts')
     expect(L('')).toBe('')
-    // the width of a text is the width of the words that are drawn
-    expect(textWidth('BU SOHBET', 10)).toBe(textWidth('THIS CHAT', 10))
   } finally {
     setLang('tr')
   }
-  expect(L('BUGÜN')).toBe('BUGÜN')
-  expect(textWidth('BU SOHBET', 10)).not.toBe(textWidth('THIS CHAT', 10))
+  expect(L('Mesajlar')).toBe('Mesajlar')
+
 })
 
-test('2.3: İngilizce ofis: skor tabelası, durumlar ve etiketler İngilizce çizilir, Türkçe etiket kalmaz; geri dönünce Türkçe', async ($, on) => {
+test('2.3: İngilizce ofis: resim, liste ve sayaçlar İngilizce çizilir, Türkçe etiket kalmaz; geri dönünce Türkçe', async ($, on) => {
   const T = Date.UTC(2026, 10, 16, 9, 0, 0)
   const clock = mock.clock(on, { now: T })
   engine(on, {}, true, undefined, { env: {}, files: {}, usd: 3.5 })
@@ -4275,23 +3684,32 @@ test('2.3: İngilizce ofis: skor tabelası, durumlar ve etiketler İngilizce çi
   await clock.advance(3000)
   const ui = await $.ui.mount(DESK)
   const src = async () => String((await ui.find({ type: 'Svg' }))?.props.source)
-  expect(await src()).toMatch(/BUGÜN|BU SOHBET/)
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')
+  expect(await src()).toContain('Patron')
+  expect(await texts()).toMatch(/çalışıyor.*Yazılımcı/)
   await ui.press({ key: 'settings' })
   await ui.press({ key: 'lang' })
   await clock.advance(2500)
-  let en = await src()
-  expect(en).toMatch(/TODAY|THIS CHAT/)
-  expect(en).not.toMatch(/BUGÜN|BU SOHBET|ÜRETİLEN/)
-  const rows = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')
-  expect(rows).not.toMatch(/Bağlam dökümü|Şimdi/)
-  await ui.press({ key: 'tab-ekip' })
-  expect((await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')).toMatch(/Click a worker to open/)
-  expect((await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')).toMatch(/Writing|Thinking|Working|Reading/)
+  expect(await src()).toContain('Boss')
+  expect(await src()).not.toMatch(/Patron|Yazılımcı|Düşünüyor|bekliyor/)
+  expect(await texts()).toMatch(/working.*Developer/)
+  expect(await texts()).not.toMatch(/çalışıyor|Yazılımcı|Düşünüyor|Bağlam|kaldı/)
+  await ui.press({ key: 'tab-sayac' })
+  expect(await texts()).toMatch(/Context/)
+  expect(await texts()).not.toMatch(/Bağlam|Maliyet|Bugün|Bu sohbet/)
   await ui.press({ key: 'tab-ofis' })
+  // 3.1: Almanca, İspanyolca, Fransızca; hiçbirinde Türkçe ya da İngilizce söz kalmaz, sonra yine Türkçe
+  for (const [patron, unvan] of [['Chef', 'Entwickler'], ['Jefe', 'Programador'], ['Chef', 'Développeur']] as const) {
+    await ui.press({ key: 'lang' })
+    await clock.advance(2500)
+    expect(await src()).toContain(patron)
+    expect(await texts()).toContain(unvan)
+    expect(await src()).not.toMatch(/Patron|Yazılımcı|bekliyor|Developer|waiting|Weekly/)
+    expect(await texts()).not.toMatch(/çalışıyor|Yazılımcı|kaldı|working|Developer| left/)
+  }
   await ui.press({ key: 'lang' })
   await clock.advance(2500)
-  en = await src()
-  expect(en).toMatch(/BUGÜN|BU SOHBET/)
+  expect(await src()).toContain('Patron')
   await ui.unmount()
 })
 
@@ -4385,7 +3803,7 @@ test('2.4.1: codex exec --ephemeral and agy -p seat desks (right mascot, model, 
   rows = []
   await clock.advance(10_000)
   list = await teamRows($)
-  expect(list.some(r => /GPT-6\.2 Sol|Gemini 4 Neon/.test(r) && !/Bitirdi/.test(r))).toBe(false)
+  expect(list.some(r => /GPT-6\.2 Sol|Gemini 4 Neon/.test(r) && !/Bitti/.test(r))).toBe(false)
   await clock.advance(30_000)
   list = await teamRows($)
   expect(list.filter(r => /GPT-6\.2 Sol|Gemini 4 Neon/.test(r))).toHaveLength(0)
@@ -4515,24 +3933,6 @@ test('2.4.1: a failing process look (no powershell) is quiet, and backs off', as
   expect(seen.procRuns).toBeLessThanOrEqual(3)
 })
 
-test('2.4.1: the day cost: a chat that lost its store key keeps its base (no whole life counted as today); its own spend is always in the total, even with a failing store', () => {
-  const day = '2026-12-06'
-  // a chat that began yesterday: its base is what it had cost, not zero, and the memory holds it when the store forgets
-  expect(ownSpend({ usd: 40, day, sessionStartDay: '2026-12-05', had: { usd: 38, base: 35 } })).toEqual({ base: 35, own: 5 })
-  expect(ownSpend({ usd: 40, day, sessionStartDay: '2026-12-05', memBase: 35 })).toEqual({ base: 35, own: 5 })
-  // no memory and no key: it starts counting now
-  expect(ownSpend({ usd: 40, day, sessionStartDay: '2026-12-05' })).toEqual({ base: 40, own: 0 })
-  // a chat begun today counts all of it
-  expect(ownSpend({ usd: 7.5, day, sessionStartDay: day })).toEqual({ base: 0, own: 7.5 })
-  // the total: other chats' records and this one's own, once
-  expect(dayTotal([{ usd: 10, base: 4 }, { usd: 7.5, base: 0 }, { usd: 3, base: 3 }], 7.5)).toEqual({ usd: 13.5, sessions: 2 })
-  // a failing store gives no records: the chat's own spend stands
-  expect(dayTotal([], 7.5)).toEqual({ usd: 7.5, sessions: 1 })
-  expect(dayTotal([], 0)).toEqual({ usd: 0, sessions: 0 })
-  // a record of this chat that the store kept stale (lower than what it spent since): the own figure wins
-  expect(dayTotal([{ usd: 5, base: 0 }], 7.5)).toEqual({ usd: 7.5, sessions: 1 })
-})
-
 test('2.4.1: a failing shared store never breaks the office (the day cost line, the limit samples)', async ($, on) => {
   const T = Date.UTC(2026, 11, 6, 13, 0, 0)
   const clock = mock.clock(on, { now: T })
@@ -4580,7 +3980,7 @@ test('2.4.2: a second session.start never doubles the timers, an idle office tic
   expect(back).toBeGreaterThanOrEqual(Math.floor(first / 2))
 })
 
-test('2.4.2: a little after the opening the office rotates what it keeps: a dead scan\'s temp and lock files and old beats go through node, the cache stays, and it is done once a day', async ($, on) => {
+test('2.4.2: a little after the opening the office rotates what it keeps: a dead scan\'s temp and lock files go through node, the cache and the band\'s folder stay, and it is done once a day', async ($, on) => {
   const T = Date.UTC(2026, 11, 6, 9, 0, 0)
   const clock = mock.clock(on, { now: T })
   const seen = { written: {} as Record<string, string>, procRuns: 0 }
@@ -4621,8 +4021,9 @@ test('2.4.2: a little after the opening the office rotates what it keeps: a dead
   const base = (p: string) => p.slice(p.lastIndexOf('/') + 1)
   const own = removed.filter(p => p.includes('/plugins/data/piksel-ofis/'))
   expect(own.map(base).sort()).toEqual(['maliyet-onbellek.json.4242.tmp', 'maliyet-onbellek.json.kilit'])
-  // the beats beyond the newest 60 of the shared folder
-  expect(removed.filter(p => p.includes('/plugins/data/claude-auto-compact/')).length).toBe(30)
+  // the shared folder is the band's to clean (v3: the office keeps nothing in it)
+  expect(removed.filter(p => p.includes('/plugins/data/claude-auto-compact/'))).toEqual([])
+  expect(Object.keys(seen.written).some(p => p.includes('claude-auto-compact'))).toBe(false)
   expect(Object.keys(seen.written).some(p => p.endsWith('/piksel-ofis/.temizlik.json'))).toBe(true)
   // the same day (the housekeeping timer looks every half hour): nothing more is removed
   const n = removed.length
@@ -4651,13 +4052,14 @@ test('2.4.2: the settings carry the resource line: files, size and the last clea
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(1200)
   const ui = await $.ui.mount(DESK)
+  // (the office's own folder alone: the shared one is the band's)
   // closed settings show none
   expect(await ui.find({ text: /Kaynak kullanımı/ })).toBeUndefined()
   await ui.press({ key: 'settings' })
-  expect((await ui.find({ text: /Kaynak kullanımı/ }))?.text).toContain('Kaynak kullanımı: 5 dosya · 5,0 MB · henüz temizlik yok')
+  expect((await ui.find({ text: /Kaynak kullanımı/ }))?.text).toContain('Kaynak kullanımı: 2 dosya · 5,0 MB · henüz temizlik yok')
   await ui.press({ key: 'lang' })
   await clock.advance(2500)
-  expect((await ui.find({ text: /Resource use/ }))?.text).toContain('Resource use: 5 files · 5.0 MB · no cleanup yet')
+  expect((await ui.find({ text: /Resource use/ }))?.text).toContain('Resource use: 2 files · 5.0 MB · no cleanup yet')
   await ui.unmount()
 })
 
@@ -4765,4 +4167,114 @@ test('2.5.2: a host probe that fails is asked again a minute on (at most five ti
   expect(probes).toBe(3)
   await clock.advance(300_000)
   expect(probes).toBe(3)
+})
+
+// —— 3.0: seçim bilgisayarındır, "bugün" tek yerden okunur, iş nasıl bittiyse öyle söylenir ——
+
+/** The plugin's store in memory, open to the test: what the office kept, and what an earlier version left. */
+function depo(on: Parameters<TestBody>[1], entries: Readonly<Record<string, unknown>> = {}): Map<string, unknown> {
+  const m = new Map(Object.entries(entries))
+  on('store.get', (_, e) => (e.isVersioned ? { value: m.get(e.key), version: m.has(e.key) ? 1 : 0 } : { value: m.get(e.key) }))
+  on('store.set', (_, e) => {
+    m.set(e.key, e.value)
+
+    return { value: { isSet: true, version: 1 } } as never
+  })
+  on('store.delete', (_, e) => {
+    m.delete(e.key)
+
+    return { value: undefined }
+  })
+  on('store.keys', () => ({ value: [...m.keys()] }))
+
+  return m
+}
+
+test('3.0: the language, the motion and the size chosen in Settings are the machine\'s: a new chat opens with them', async ($, on) => {
+  const clock = mock.clock(on)
+  const store = depo(on)
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(1200)
+  const ui = await $.ui.mount(DESK)
+  try {
+    await ui.press({ key: 'settings' })
+    await ui.press({ key: 'lang' })
+    await ui.press({ key: 'motion' })
+    await ui.press({ key: 'sizeUp' })
+    await clock.advance(500)
+    const held = store.get('tercih') as { lang?: string; motion?: boolean; olcek?: number }
+    expect(held.lang).toBe('en')
+    expect(held.motion).toBe(false)
+    expect((held.olcek ?? 1) > 1).toBe(true)
+  } finally {
+    setLang('tr')
+  }
+  await ui.unmount()
+})
+
+test('3.0: a chat that starts with choices kept draws with them; what is not known in the record is left out', async ($, on) => {
+  const clock = mock.clock(on)
+  depo(on, { tercih: { lang: 'en', motion: false, olcek: 'büyük', autoAt: 367_000 } })
+  engine(on)
+  try {
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    await clock.advance(1200)
+    const ui = await $.ui.mount(DESK)
+    const src = String((await ui.find({ type: 'Svg' }))?.props.source)
+    expect(src).toContain('lang="en"')
+    expect(hareketsiz(src)).toBe(true)
+    expect((await ui.find({ key: 'settings' }))?.props.label).toMatch(/^Settings/)
+    await ui.press({ key: 'settings' })
+    expect((await ui.findAll({ type: 'Text' })).some(t => /Size 100%/.test(t.text))).toBe(true)
+    await ui.unmount()
+  } finally {
+    setLang('tr')
+  }
+})
+
+test('3.0: the day has one figure, the log scan\'s; the 2.x day records are cleared from the store', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 6, 9, 30) })
+  const store = depo(on, { 'gun:2026-12-05:eski': { usd: 4 }, 'gun:2026-12-06:test-chat': { usd: 9 }, lim: {} })
+  engine(on, {}, false, undefined, { usd: 3 })
+  on('turn.complete', () => ({ text: '' }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.advance(6000)
+  await $.turn.complete({ turnId: 't-gun', answer: 'tamam', reason: 'answer', isAborted: false, durationMs: 1000 } as never)
+  // the housekeeping comes within the first minute
+  await clock.advance(61_000)
+  expect([...store.keys()].filter(k => k.startsWith('gun:'))).toEqual([])
+  expect(store.get('lim')).toBeDefined()
+})
+
+test('3.0: how a job ended is said as it was: done, stopped, out of time, gone quiet; a fault is named', () => {
+  const son = (o: Partial<Worker>) => satir(worker9({ id: 'w', activity: 'leaving', task: 'Rapor', ...o }), N9)
+  expect(son({ bubble: 'Bitirdim!' })).toBe('Bitti · Rapor')
+  expect(son({ bubble: 'Durduruldu', stopped: 1 })).toBe('Durduruldu · Rapor')
+  expect(son({ bubble: 'Süre doldu, çıkıyorum' })).toBe('Süre doldu · Rapor')
+  expect(son({ bubble: 'Sessiz kaldım, çıkıyorum', stopped: 1 })).toBe('Sessiz kaldı · Rapor')
+  // every fault the office can record has its words: a stuck row never says only that it is stuck
+  const codes: FaultCode[] = ['hiz-429', 'zaman-asimi', 'izin-red', 'arac-hata', 'baglam-asildi', 'ag-kopuk', 'askida', 'isci-coktu', 'model-reddi', 'sunucu-500', 'cok-buyuk-413', 'cikti-siniri', 'alt-ajan-dustu', 'mcp-kopuk', 'komut-hata']
+  for (const fault of codes) expect([fault, /^Takıldı/.test(son({ activity: 'failed', fault }))]).toEqual([fault, false])
+})
+
+test('3.0: jobs in the background that have no room are told in the last line; an outside run\'s own shell is not counted twice', async ($, on) => {
+  const clock = mock.clock(on)
+  engine(on, { stdout: '', stderr: '', interrupted: false, backgroundTaskId: 'bg-1' })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await looseTool($).call({ tool: 'Bash', command: 'codex exec -m gpt-6.1-terra "x"', description: 'İnceleme', run_in_background: true })
+  const bitir = async (background_tasks: unknown[]) => {
+    await $.classic.Stop({ stop_hook_active: false, background_tasks } as never)
+    await clock.advance(16_000)
+  }
+  const codex = { id: 'bg-1', type: 'shell', status: 'running', description: 'x' }
+  await bitir([codex])
+  const ui = await $.ui.mount(DESK)
+  const alt = async () => String((await ui.find({ key: 'alt' }))?.text)
+  expect(await alt()).toBe('Bağlam %21 · 5 saatlik hak %45 kaldı')
+  await bitir([codex, { id: 'sh-2', type: 'shell', status: 'running', description: 'x' }, { id: 'mo-1', type: 'monitor', status: 'running', description: 'x' }])
+  expect(await alt()).toBe('Bağlam %21 · 5 saatlik hak %45 kaldı · arka planda 2 iş')
+  await bitir([codex])
+  expect(await alt()).not.toMatch(/arka planda/)
+  await ui.unmount()
 })

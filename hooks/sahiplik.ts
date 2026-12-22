@@ -1,4 +1,4 @@
-// Whose run is it? Outside runs (codex, agy) are read machine-wide: Kadran's list, Codex's rollouts, the
+// Whose run is it? Outside runs (codex, agy, HARICI) are read machine-wide: Kadran's list, Codex's rollouts, the
 // Antigravity conversation files, the process list. A run one Claude chat started belongs to THAT chat's office; the
 // others must not seat it (it showed as a desk in every open chat). Two kinds of proof, both here and both pure:
 //   1. `carryClaim`: a rollout / conversation / Kadran agent that starts with a process a Claude host launched is that
@@ -14,7 +14,7 @@ import type { CvAgent } from './cetvel'
 import { splitEffort } from './logic'
 
 /** The platform's mascot key: what a shell call and a Cetvel agent agree on. */
-export type OwnVia = 'gpt' | 'agy'
+export type OwnVia = 'gpt' | 'agy' | 'harici'
 /** One shell call of a chat that started an outside run: its platform and when. */
 export type Own = { v: OwnVia; t: number }
 
@@ -37,11 +37,11 @@ const OTHER_FILES_MAX = 16
 
 /** The platform a shell call starts, as the mascot key (`undefined`: no Cetvel platform, e.g. the Gemini CLI). */
 export const viaOfCall = (e: { cli: string; profile?: string }): OwnVia | undefined =>
-  e.cli === 'agy' ? 'agy' : e.cli === 'codex' ? 'gpt' : undefined
+  e.cli === 'agy' ? 'agy' : e.cli === 'harici' || e.profile === 'harici' ? 'harici' : e.cli === 'codex' ? 'gpt' : undefined
 
-/** Whether a record's platform is the one this Cetvel agent runs on. */
+/** Whether a record's platform is the one this Cetvel agent runs on (codex on the HARICI profile is Codex to Cetvel). */
 const fits = (a: Pick<CvAgent, 'platform'>, v: OwnVia): boolean =>
-  a.platform === 'codex' ? v === 'gpt' : a.platform === 'antigravity' ? v === 'agy' : false
+  a.platform === 'codex' ? v === 'gpt' || v === 'harici' : a.platform === 'antigravity' ? v === 'agy' : a.platform === 'harici' ? v === 'harici' : false
 
 /** How far this run's start is from a record's call: Infinity when it is not that call's run. */
 export function gapOf(a: Pick<CvAgent, 'platform' | 'startedAt' | 'lastAt' | 'depth'>, rec: Own): number {
@@ -172,7 +172,7 @@ export function parseOwn(text: string): Own[] {
   for (const x of list.slice(0, OWN_MAX * 2)) {
     if (!x || typeof x !== 'object') continue
     const r = x as { v?: unknown; t?: unknown }
-    if ((r.v === 'gpt' || r.v === 'agy') && typeof r.t === 'number' && Number.isFinite(r.t)) out.push({ v: r.v, t: r.t })
+    if ((r.v === 'gpt' || r.v === 'agy' || r.v === 'harici') && typeof r.t === 'number' && Number.isFinite(r.t)) out.push({ v: r.v, t: r.t })
   }
 
   return out

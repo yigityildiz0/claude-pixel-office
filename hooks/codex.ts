@@ -3,6 +3,7 @@
 // turn_context (model, efor), event_msg (tur başladı/bitti) ve araç çağrısının TÜRÜ. Mesaj, istem, komut, yol ve
 // araç çıktısı hiçbir yerde okunmaz, saklanmaz ya da gösterilmez. auth.json ve sırlara hiç dokunulmaz (yalnız
 // sessions klasörü listelenir).
+import { yerel } from './logic'
 import type { CvActivity, CvAgent, CvStatus } from './cetvel'
 
 export type CodexSession = {
@@ -228,10 +229,10 @@ export function mergeAgents(kadran: readonly CvAgent[], own: readonly CvAgent[])
   return kadran.concat(extra)
 }
 
-/** The Istanbul day folders ('2026/12/04') of `now` and the day before: where Codex files its day's sessions. */
+/** The local day folders ('2026/12/04') of `now` and the day before: where Codex files its day's sessions. */
 export function dayFolders(now: number): string[] {
   const day = (t: number) => {
-    const d = new Date(t + 3 * 3_600_000)
+    const d = yerel(t)
 
     return `${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}`
   }

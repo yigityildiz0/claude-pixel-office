@@ -2,6 +2,30 @@
 
 All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
 
+## 4.0.1 (2026-12-22)
+
+The office is drawn again from the ground up. Versions between 2.5.3 and 4.0.1 were not published.
+
+### Changed
+- **One room, seen from above.** Every agent has a desk in the same room, from none to more than a hundred. Newcomers walk in through the door; when desks run out the room grows.
+- **New characters.** A fox for Claude, a penguin for Codex, a star for Gemini and Antigravity, plus DeepSeek, GLM, Qwen, Kimi, Grok, Llama and a paper bag for other platforms. An unknown model is a robot under its own name.
+- **States you can read from across the room.** Waiting for you stands in amber at the front desk, stuck is a red desk, done is a green one, idle is on the sofa.
+- **Desks follow the job:** code, reading, search, tests, commands, design, video, hiring and more.
+- **The wall holds the figures:** window (day and night), plan board, week chart with the run-out forecast, clock, context water cooler, allowance shelf.
+- **Two tabs, Office and Meters.** Meters holds the context breakdown, the allowance left and the cost.
+- **Five languages:** English, Turkish, German, Spanish, French. Language, motion and size are kept for every chat.
+- **Times follow your computer's time zone,** daylight saving included. They were fixed to UTC+3 before.
+- **Requires Claude Code 2.1.354 or newer.**
+
+### Added
+- Click people and objects for a reaction, and *Take the whip* (desktop app).
+- *Tell it to hurry*: sends one short sentence to the chat.
+
+### Removed
+- **Auto-compaction.** The office only shows compaction; its setting, the *Compact now* button and the takeover are gone. Use Claude Code's own setting or the usage band.
+- The old building: the sign, the LED scoreboard, the whiteboard with the current thought, the gauge rack with its ring, the event ticker.
+- The Team tree, the separate Context and Cost tabs, the legend switch and the fatigue slow-down.
+
 ## 2.5.3 (2026-12-13)
 
 ### Fixed

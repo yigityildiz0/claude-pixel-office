@@ -1,4 +1,4 @@
-// Piksel Ofis: the values the pane draws from, held in $.state for the session.
+// Claude Ofis: the values the pane draws from, held in $.state for the session.
 
 /** What a worker is doing right now; picks its animation. */
 export type Activity =
@@ -22,11 +22,11 @@ export type Activity =
 /**
  * Which mascot sits at a desk: the platform's, whatever the model (the model and effort are written on
  * the desk's panel). 'claude': a Claude Code loop; 'gpt': Codex; 'agy': Antigravity (and the Gemini CLI);
- * 'boss': the crowned boss.
+ * 'harici': HARICI; 'diger': an outside worker of a provider this mod does not know; 'boss': the crowned boss.
  */
-export type MascotKind = 'claude' | 'gpt' | 'agy' | 'boss'
+export type MascotKind = 'claude' | 'gpt' | 'agy' | 'harici' | 'diger' | 'boss'
 
-/** A catalog code for what went wrong (the office's error catalog): its own animation comes later. */
+/** A catalog code for what went wrong (.plan/hata-animasyon-katalogu.md): its own animation comes later. */
 export type FaultCode =
   | 'hiz-429'
   | 'zaman-asimi'
@@ -56,9 +56,9 @@ export type FaultCode =
   | 'alt-ajan-yok'
   | 'alt-ajan-dustu'
   | 'hesap-kilit' | 'kota-devam' | 'kota-devam-yok' | 'akis-yarim' | 'sertifika'
-  | 'baglam-uyari' | 'model-yok' | 'gecersiz-istek' | 'model-gecis' | 'arac-cozulemedi'
+  | 'model-yok' | 'gecersiz-istek' | 'model-gecis' | 'arac-cozulemedi'
   | 'uzun-dusunme' | 'kural-engeli' | 'mcp-kopuk' | 'komut-hata' | 'test-kirik'
-  | 'dosya-yok' | 'disk-dolu' | 'git-catisma' | 'kota-az'
+  | 'dosya-yok' | 'disk-dolu' | 'git-catisma'
 
 /** What a worker does for the team, read off its behaviour. */
 export type Duty = 'builder' | 'critic' | 'evaluator' | 'explorer' | 'planner' | 'general'
@@ -131,21 +131,27 @@ export type Worker = {
   taskId?: string
   /** Mesaj bekleyen takım arkadaşı (status 'idle' / TeammateIdle) ya da işini bitiren çalışan: o andan beri */
   idleSince?: number
-  /** Çalıştığı platform (maskotu belirler, modelden bağımsız): 'gpt' Codex, 'agy' Antigravity (rozetli) */
-  via?: 'gpt' | 'agy'
-  /** Kadran'ın bildirdiği platform (rozet için): codex, antigravity, başka bir Claude Code oturumu */
-  platform?: 'codex' | 'antigravity' | 'claude_dis'
+  /** Çalıştığı platform (maskotu belirler, modelden bağımsız): 'gpt' Codex, 'agy' Antigravity (rozetli), 'harici' HARICI (rozetli) */
+  via?: 'gpt' | 'agy' | 'harici'
+  /** Kadran'ın bildirdiği platform (rozet için): codex, antigravity, harici */
+  platform?: 'codex' | 'antigravity' | 'harici' | 'claude_dis'
   /** İş akışı koşusu (agent.spawn e.workflow.runId) ve koşudaki sırası (agentIndex): durdurma ve yeniden koşu bunlarla bulunur */
   runId?: string
   wfIndex?: number
   /** Durduruldu (TaskStop, iptal, öldürüldü): hata değil; kısa bir bekleyişten sonra masadan kalkar */
   stopped?: 1
-  /** Cetvel'in (ajanlar.json) bu işçi için verdiği kimlik karması ('cx-…', 'ag-…'); ham kimlik değil */
+  /** Cetvel'in (ajanlar.json) bu işçi için verdiği kimlik karması ('cx-…', 'ag-…', 'ev-…'); ham kimlik değil */
   cv?: string
   /** Son hatanın katalog kodu (yalnız kod; ham hata metni asla) */
   fault?: FaultCode
   /** Monitörün gösterdiği o anki gerçek iş */
   screen?: Screen
+  /** Neyi beklediği: 'izin' | 'soru' | 'plan' seni bekler (activity 'waiting'); 'yardimci' | 'arka-plan' kendi işini (activity 'delegating') */
+  wait?: { kind: 'izin' | 'soru' | 'plan' | 'yardimci' | 'arka-plan'; tool?: string; at: number }
+  /** Gösterilen araç çağrısının gerçekten çalışmaya başladığı an (izin beklemesi sayılmaz) */
+  runAt?: number
+  /** Aynı anda süren çağrı sayısı; yalnız 2 ve üstünde dolu */
+  open?: number
   /** Bu çalışanın TodoWrite planı */
   plan?: Progress
   /** Model henüz bilinmezken maskotu seçen tahmin (üst ajanın ya da iş akışının modeli); etikete yazılmaz */
@@ -160,12 +166,14 @@ export type Worker = {
   titleNext?: string
   /** 0.9 etkinlik animasyonu (activities.ts): gösterilen ana etkinlik, bekleyen aday, olay */
   act?: ActState
+  /** Masanın gösterdiği iş (masa.ts); `sonraki`: bir kez görülen aday, 8 sn sürerse ya da ikinci çağrıda gelirse geçerli olur */
+  masa?: { is: string; at: number; sonraki?: string; gorulme?: number; cagri?: number }
   /** Son araçların izi (en çok 8, yeni sonda): yalnız türetilmiş işaretler */
   trail?: ActMark[]
 }
 
 /** Son araçların izi: yalnız türetilmiş işaretler; ham komut/yol/metin ASLA */
-export type ActMark = { t: number; id?: string; f?: 1; d?: 1; s?: 'audit' | 'security' | 'refactor' | 'debug' | 'video' | 'ok' | 'done' }
+export type ActMark = { t: number; id?: string; f?: 1; d?: 1; s?: 'audit' | 'security' | 'refactor' | 'debug' | 'ok' | 'done' }
 
 /** Bir işçinin etkinlik durumu (manifest adları). */
 export type ActState = {
@@ -209,56 +217,6 @@ export type ActLoop = {
   tries?: number
 }
 
-export type FeedKind =
-  | 'prompt'
-  | 'think'
-  | 'read'
-  | 'write'
-  | 'run'
-  | 'web'
-  | 'plan'
-  | 'hire'
-  | 'done'
-  | 'fail'
-  | 'compact'
-  | 'limit'
-  | 'turn'
-  | 'wait'
-  | 'talk'
-  | 'ext'
-
-export type FeedItem = {
-  t: number
-  who: string
-  color: string
-  kind: FeedKind
-  text: string
-  /** Satırın sahibi olan Worker id (HUD mini maskotu için) */
-  whoId?: string
-  /** 'talk' satırında alıcının adı, rengi ve id'si */
-  to?: string
-  toColor?: string
-  toId?: string
-}
-
-export type TalkKind = 'order' | 'report' | 'message'
-
-/** Ofisteki bir etkileşim: görev verme, rapor ya da ajanlar arası mesaj. */
-export type Talk = {
-  /** 'msg:<tool_use_id|t>' | 'ord:<workerId>' | 'rep:<workerId>' */
-  id: string
-  t: number
-  /** Gönderen Worker id ('boss' dahil); ofis dışından (başka oturum) gelen mesajda '' */
-  from: string
-  /** Alıcı Worker id; ofiste olmayan alıcı (başka oturum) için '' */
-  to: string
-  kind: TalkKind
-  /** talkText(): SendMessage summary ya da ilk satır, en çok 48 karakter; ham yol ve komut asla */
-  text: string
-  isDelivered: boolean
-  /** Alıcının session.receive anı */
-  readAt?: number
-}
 
 export type LimitReading = { kind: string; pct: number; resetsAt?: string }
 
@@ -277,9 +235,6 @@ export type Usage = {
   samples?: Record<string, Array<[number, number]>>
 }
 
-/** What today has cost across every chat this mod ran in (API-equivalent dollars). */
-export type Daily = { day: string; usd: number; sessions: number; at: number }
-
 /** One cost figure: USD at the API list prices ("if you had bought it from the API") and where it came from. */
 export type CostFigure = { usd?: number; src?: 'kadran' | 'yerel' | 'motor' }
 
@@ -294,9 +249,14 @@ export type Turn = {
   lastEndedAt?: number
   steps: number
   turns: number
-  prompt?: string
   /** Patronun TodoWrite planı */
   plan?: Progress
+  /** İşin bittiği an: tur yanıtla bitti ve ekipte çalışan kalmadı. Bir kez yazılır, yeni istekte silinir */
+  doneAt?: number
+  /** Arka planda süren görevler (tür başına sayı); hiç yoksa alan yok */
+  bg?: { shell: number; monitor: number; workflow: number; agent: number }
+  /** Motorun oturum durumu */
+  status?: 'busy' | 'waiting' | 'idle'
 }
 
 export type BreakdownRow = { name: string; tokens: number; color: string; kind: string }
@@ -308,7 +268,6 @@ export type Breakdown = {
   max: number
   pct: number
   model: string
-  autocompact?: number
   /** the % Claude's own context bar reads (its compaction window), when that differs from `pct` */
   claudePct?: number
   categories: BreakdownRow[]
@@ -318,56 +277,47 @@ export type Breakdown = {
   agents: BreakdownItem[]
 }
 
-export type Tab = 'ofis' | 'ekip' | 'akis' | 'baglam' | 'maliyet'
+/** Panelin sekmeleri. Eski kayıtlardaki adlar (ekip, akis, baglam, maliyet) sekmeOf ile bunlara çevrilir. */
+export type Tab = 'ofis' | 'sayac'
 
 export type UiPrefs = {
   tab: Tab
   motion: boolean
-  compact: boolean
-  hints?: boolean
   settings?: boolean
-  lang?: 'tr' | 'en'
+  /** 2.x kaydından kalabilir; okunmaz */
+  compact?: boolean
+  lang?: 'tr' | 'en' | 'de' | 'es' | 'fr'
   /** 2.4: tema: yoksa ya da 'otomatik' ise yüzeyin kendi teması (masaüstü uygulaması, VS Code) */
   tema?: 'otomatik' | 'acik' | 'koyu'
   /** 2.4: panel hücresinin piksel tahmininin düzeltmesi (Ayarlar → Boyut), 0,7–1,3 */
   olcek?: number
 }
 
-export type Stats = {
-  tools: Record<string, number>
-  hired: number
-  outTokens: number
-  inTokens: number
-  cacheRead: number
-  sessionStart: number
-  /** Biten görevler (kahve köşesindeki bardaklar) */
-  done?: number
-  /** Hata veren görevler */
-  failed?: number
-  /** Patrona ya da üst ajana dönen raporlar (yazıcı tepsisi) */
-  reports?: number
-  /** Masalar arası mesajlar (toplantı masası) */
-  messages?: number
-  /** Ofis dışından (başka oturumdan) gelen mesajlar (posta yarığı) */
-  inbound?: number
+/** Ofiste dokunulan şey ve verdiği karşılık; `n`: art arda kaçıncı dokunuş. */
+export type Dokunma = { hedef: string; tur: 'soz' | 'kirbac' | 'esya'; no: number; at: number; n: number }
+export type TepkiDurumu = {
+  son?: Dokunma
+  /** kırbaç elde */
+  kirbac?: 1
+  /** hedefin son söylediği söz: art arda aynısı gelmesin */
+  soz?: Record<string, number>
+  say?: number
+  /** "Daha hızlı ol de": son iletildiği an ve sonucu */
+  hizlan?: { at: number; nasil: 'gidiyor' | 'gitti' | 'kutuda' | 'olmadi' }
 }
 
 declare module 'claude-code' {
   interface PluginState {
     'piksel-ofis': {
       workers: Shaped<Worker[]>
-      feed: Shaped<FeedItem[]>
       usage: Shaped<Usage>
       turn: Shaped<Turn>
       breakdown: Shaped<Breakdown | null>
       prefs: Shaped<UiPrefs>
-      stats: Shaped<Stats>
-      auto: Shaped<{ isOn: boolean; at: number }>
       theme: Shaped<'dark' | 'light'>
       frame: Shaped<number>
-      daily: Shaped<Daily>
       costs: Shaped<Costs>
-      talks: Shaped<Talk[]>
+      tepki: Shaped<TepkiDurumu>
     }
   }
 }

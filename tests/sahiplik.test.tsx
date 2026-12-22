@@ -1,4 +1,4 @@
-// Whose run is it: another chat's outside run (codex, agy) is no desk in this chat's office.
+// Whose run is it: another chat's outside run (codex, agy, HARICI) is no desk in this chat's office.
 import { expect } from 'claude-code/testing'
 import { test } from './zaman'
 
@@ -26,8 +26,8 @@ test('ownership: a run another chat started is foreign; this chat\'s own call, a
   expect(isForeign(run({ startedAt: T - 60_000, lastAt: T - 60_000 }), [], [{ v: 'gpt', t: T }])).toBe(false)
   // a subagent is judged through its parent: only top runs are matched
   expect(isForeign(run({ depth: 1 }), [], other)).toBe(false)
-  // codex under any profile is Codex to Cetvel
-  expect(isForeign(run(), [], [{ v: 'gpt', t: T - 1000 }])).toBe(true)
+  // codex on the HARICI profile is Codex to Cetvel
+  expect(isForeign(run(), [], [{ v: 'harici', t: T - 1000 }])).toBe(true)
   expect(isForeign(run({ platform: 'antigravity' }), [], [{ v: 'agy', t: T - 1000 }])).toBe(true)
 })
 
@@ -115,13 +115,13 @@ test('claim: the memory is bounded', () => {
 
 test('book: records parse safely, expire, and are capped', () => {
   expect(parseOwn('not json')).toEqual([])
-  expect(parseOwn('{"recs":[{"v":"gpt","t":5},{"v":"x","t":1},{"v":"agy"},null,7,{"v":"agy","t":"9"}]}')).toEqual([{ v: 'gpt', t: 5 }])
+  expect(parseOwn('{"recs":[{"v":"gpt","t":5},{"v":"x","t":1},{"v":"agy"},null,7,{"v":"harici","t":"9"}]}')).toEqual([{ v: 'gpt', t: 5 }])
   const recs: Own[] = [{ v: 'gpt', t: T - OWN_TTL_MS - 1 }, { v: 'gpt', t: T - 1000 }, { v: 'agy', t: T + OWN_AFTER_MS + 1 }]
   expect(pruneOwn(recs, T)).toEqual([{ v: 'gpt', t: T - 1000 }])
   const many = Array.from({ length: OWN_MAX + 30 }, (_, i): Own => ({ v: 'gpt', t: T - 1000 + i }))
   expect(pruneOwn(many, T + OWN_MAX + 40)).toHaveLength(OWN_MAX)
   expect(viaOfCall({ cli: 'codex' })).toBe('gpt')
-  expect(viaOfCall({ cli: 'codex', profile: 'work' })).toBe('gpt')
+  expect(viaOfCall({ cli: 'codex', profile: 'harici' })).toBe('harici')
   expect(viaOfCall({ cli: 'agy' })).toBe('agy')
   expect(viaOfCall({ cli: 'gemini' })).toBeUndefined()
   expect(isOwnFile(ownFileName('abc-123'))).toBe(true)

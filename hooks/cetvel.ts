@@ -1,6 +1,6 @@
 // Cetvel köprüsü: Cetvel'in dış ajan anlığı (%LOCALAPPDATA%\Cetvel\ajanlar.json, biçim sürümü 1).
-// Codex ve Antigravity ajanları ve alt ajanları (ebeveyn karmasıyla) bu dosyadan masaya oturur. Kadran başka
-// Claude Code sohbetlerinin döngülerini de listeler, ofis onları oturtmaz. Salt okunur: ofis Kadran'a hiçbir şey yazmaz.
+// Codex, Antigravity, HARICI ve (Cetvel listelerse) başka Claude Code oturumlarının ajanları ve alt ajanları
+// (ebeveyn karmasıyla) bu dosyadan masaya oturur. Salt okunur: ofis Cetvel'e hiçbir şey yazmaz.
 // Cetvel istem, komut ya da yol yazmaz; burada yine de her alan doğrulanır ve yalnız kimlik karması,
 // kısa ad, model/efor kimliği, durum, etkinlik türü, hata türü, zamanlar ve sayaçlar okunur. Bugünkü
 // Cetvel'in yazdığı alanlar yeter; `model_bilgi`, `rol`, `alt_ajan`, `oturum` gelirse ayrıca okunur ama
@@ -9,7 +9,7 @@
 import type { Activity, FaultCode, Screen, Worker } from '../types'
 import type { ToolFacts } from './activities'
 
-export type CvPlatform = 'codex' | 'antigravity' | 'claude_dis'
+export type CvPlatform = 'codex' | 'antigravity' | 'harici' | 'claude_dis'
 export type CvStatus = 'calisiyor' | 'bekliyor' | 'bitti' | 'hata' | 'iptal' | 'askida'
 export type CvActivity =
   | 'okuma'
@@ -32,7 +32,7 @@ export type CvFault = '429' | 'zaman_asimi' | 'izin_reddi' | 'arac_hatasi' | 'ba
 
 /** One agent of the snapshot, as the office reads it. */
 export type CvAgent = {
-  /** Cetvel's hash ('cx-…', 'ag-…', 'cl-…'): never a raw id */
+  /** Cetvel's hash ('cx-…', 'ag-…', 'ev-…', 'cl-…'): never a raw id */
   id: string
   platform: CvPlatform
   /** the parent's hash (it may have left the list) */
@@ -60,11 +60,28 @@ export type CvAgent = {
 
 export type CvSnapshot = { at: number; seq: number; agents: CvAgent[] }
 
-const PLATFORMS: ReadonlySet<string> = new Set<CvPlatform>(['codex', 'antigravity', 'claude_dis'])
+const PLATFORMS: ReadonlySet<string> = new Set<CvPlatform>(['codex', 'antigravity', 'harici', 'claude_dis'])
 const STATUSES: ReadonlySet<string> = new Set<CvStatus>(['calisiyor', 'bekliyor', 'bitti', 'hata', 'iptal', 'askida'])
-const ACTIVITIES: ReadonlySet<string> = new Set<CvActivity>(['okuma', 'yazma', 'arama', 'komut', 'web', 'dusunme', 'test', 'derleme', 'surum', 'kurulum', 'arac', 'alt_ajan', 'yanit', 'bekleme', 'gorsel', 'bilinmiyor'])
+const ACTIVITIES: ReadonlySet<string> = new Set<CvActivity>([
+  'okuma',
+  'yazma',
+  'arama',
+  'komut',
+  'web',
+  'dusunme',
+  'test',
+  'derleme',
+  'surum',
+  'kurulum',
+  'arac',
+  'alt_ajan',
+  'yanit',
+  'bekleme',
+  'gorsel',
+  'bilinmiyor',
+])
 const FAULTS: ReadonlySet<string> = new Set<CvFault>(['429', 'zaman_asimi', 'izin_reddi', 'arac_hatasi', 'baglam_asimi', 'ag', 'bilinmiyor'])
-const ID = /^(cx|ag|cl)-[0-9a-f]{16}$/
+const ID = /^(cx|ag|ev|cl)-[0-9a-f]{16}$/
 const NAME = /^[\p{L}\p{N} ._-]{1,32}$/u
 const MODEL = /^[A-Za-z0-9._:@/-]{1,64}$/
 /** at most this many agents are read from one snapshot */
@@ -132,7 +149,16 @@ export function readSnapshot(text: string): CvSnapshot | undefined {
     const status = str(a.durum)
     const lastAt = time(a.son_etkinlik)
     if (!id || !ID.test(id) || !platform || !PLATFORMS.has(platform) || !status || !STATUSES.has(status) || lastAt === undefined) continue
-    const one: CvAgent = { id, platform: platform as CvPlatform, depth: Math.min(count(a.derinlik), 8), name: shortName(a.ad), status: status as CvStatus, lastAt, tools: 0, toolErrors: 0 }
+    const one: CvAgent = {
+      id,
+      platform: platform as CvPlatform,
+      depth: Math.min(count(a.derinlik), 8),
+      name: shortName(a.ad),
+      status: status as CvStatus,
+      lastAt,
+      tools: 0,
+      toolErrors: 0,
+    }
     const parent = str(a.ebeveyn)
     if (parent && ID.test(parent) && parent !== id) one.parent = parent
     const model = modelId(a.model)
@@ -158,8 +184,8 @@ export function readSnapshot(text: string): CvSnapshot | undefined {
   return { at: time(r.zaman) ?? 0, seq: count(r.sira), agents }
 }
 
-/** The platform's mascot (`Worker.via`); a Claude session outside this one is the plain orange worker. */
-export const CV_VIA: Readonly<Record<CvPlatform, Worker['via']>> = { codex: 'gpt', antigravity: 'agy', claude_dis: undefined }
+/** The platform's mascot (`Worker.via`); a Claude session outside this one is a plain Claude. */
+export const CV_VIA: Readonly<Record<CvPlatform, Worker['via']>> = { codex: 'gpt', antigravity: 'agy', harici: 'harici', claude_dis: undefined }
 
 type Look = { activity: Activity; bubble: string; screen: Omit<Screen, 'at'>; facts?: Omit<ToolFacts, 'phase'> }
 
@@ -172,7 +198,7 @@ export const CV_LOOK: Readonly<Record<CvActivity, Look>> = {
   yazma: { activity: 'writing', bubble: 'Kod yazıyor', screen: { kind: 'file-write', label: 'Dosya' }, facts: { tool: 'Edit' } },
   arama: { activity: 'reading', bubble: 'Arıyor', screen: { kind: 'search', label: 'Arama' }, facts: { tool: 'Grep' } },
   komut: { activity: 'running', bubble: 'Komut çalıştırıyor', screen: { kind: 'cmd', label: 'Komut' }, facts: { tool: 'Bash' } },
-  web: { activity: 'web', bubble: 'Webde arıyor', screen: { kind: 'site', label: 'Web', site: 'web' }, facts: { tool: 'WebSearch' } },
+  web: { activity: 'web', bubble: 'Web’de arıyor', screen: { kind: 'site', label: 'Web', site: 'web' }, facts: { tool: 'WebSearch' } },
   dusunme: { activity: 'thinking', bubble: 'Düşünüyor', screen: { kind: 'think', label: 'Düşünce', think: 'general' } },
   test: { activity: 'running', bubble: 'Test koşuyor', screen: { kind: 'cmd', label: 'test' }, facts: { tool: 'Bash', cmd: 'npm test' } },
   derleme: { activity: 'running', bubble: 'Derliyor', screen: { kind: 'cmd', label: 'derleme' }, facts: { tool: 'Bash', cmd: 'cargo build' } },
@@ -185,9 +211,12 @@ export const CV_LOOK: Readonly<Record<CvActivity, Look>> = {
   gorsel: { activity: 'writing', bubble: 'Görsel hazırlıyor', screen: { kind: 'file-write', label: 'Görsel' }, facts: { tool: 'Write', file: 'gorsel.png' } },
   bilinmiyor: { activity: 'running', bubble: 'Çalışıyor', screen: { kind: 'ext', label: 'Çalışıyor' } },
 }
+/** Dış çalıştırmanın hazır cümlesi ('Kod yazıyor'): dosya ya da komut adı bilinmediğinde satırda bu yazar. */
+const HAZIR: ReadonlySet<string> = new Set(Object.values(CV_LOOK).map(l => l.bubble))
+export const hazirSoz = (bubble: string): string => (HAZIR.has(bubble) ? bubble : '')
 
 /**
- * A Cetvel fault → the error catalog's trigger (the office's error catalog). Its own animation
+ * A Cetvel fault → the error catalog's trigger (.plan/hata-animasyon-katalogu.md). Its own animation
  * comes in a later round; until then the nearest reaction the office has plays: a result of that kind
  * (429 → the queue ticket, a refusal → the shield, any other failure → the sparks).
  */

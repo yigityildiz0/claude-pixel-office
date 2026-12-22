@@ -54,6 +54,18 @@ test('chats taking turns: each keeps its whole life, and none is read whole agai
   assert.equal(outOf(a3.bugun), 7 + 5 + 3)
 })
 
+test('a branched chat copies the first one\'s lines: their cost stays with the first chat, and is counted once', () => {
+  const w = world('catal')
+  assert.equal(outOf(run(w, 'sohbetA').sohbet), 107)
+  // the branch: A's lines, then one of its own (its name sorts before A's, and after)
+  for (const name of ['aDal', 'zDal']) {
+    writeFileSync(join(w.root, 'p', `${name}.jsonl`), readFileSync(w.a, 'utf8') + line(`${name}-yeni`, DAY + 5000, 11))
+    assert.equal(outOf(run(w, name).sohbet), 11)
+    assert.equal(outOf(run(w, 'sohbetA').sohbet), 107)
+  }
+  assert.equal(outOf(run(w, 'sohbetA').bugun), 7 + 5 + 11 + 11)
+})
+
 test('a chat gone from the kept few is read whole again, and its figures are whole', () => {
   const w = world('eskiyen')
   run(w, 'sohbetA')

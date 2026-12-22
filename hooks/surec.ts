@@ -6,7 +6,7 @@
 // conversation files' last-write times (names and times only; their contents are never opened).
 import type { CvAgent } from './cetvel'
 import { fnv32 } from './codex'
-import { normEffort, splitEffort } from './logic'
+import { normEffort, PROFILE_DEFAULT, splitEffort } from './logic'
 
 /** One row of the process listing script's answer. */
 export type ProcRow = {
@@ -231,9 +231,10 @@ export function agentsOfProcesses(rows: readonly ProcRow[], now: number): CvAgen
       const sub = rest.find(t => SUBCOMMANDS.has(t))
       if (sub !== 'exec' && sub !== 'e' && sub !== 'review') continue
       const f = flagsOf(rest.slice(0, rest.indexOf(sub)).concat(rest.slice(rest.indexOf(sub) + 1)))
+      const profile = f.profile ? PROFILE_DEFAULT[f.profile] : undefined
       const a: CvAgent = { ...base, id: procAgentId('cx', r.pid, r.startedAt), platform: 'codex' }
-      const model = f.model
-      const effort = f.effort
+      const model = f.model ?? profile?.model
+      const effort = f.effort ?? (f.model ? undefined : profile?.effort)
       if (model) a.model = model
       if (effort) a.effort = effort
       a.activity = runners.some(x => x.ppid === r.pid) ? 'komut' : 'dusunme'

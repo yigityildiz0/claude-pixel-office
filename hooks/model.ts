@@ -15,6 +15,8 @@
 // - "latest", "preview", "tiered" gibi etiketler adı değiştirmez (gösterimde düşer).
 // - Sağlayıcısı tanınmayan kimlik olduğu gibi (efor ve pencere eki atılmış) gösterilir.
 
+import type { MaskotAdi } from './maskot-ortak'
+
 export type ModelBilgi = {
   /** gelen kimlik (kırpılmış) */
   ham: string
@@ -43,14 +45,19 @@ const SAGLAYICILAR: readonly Saglayici[] = [
   { kalip: /^gemini$/, id: 'google', marka: 'Gemini' },
   { kalip: /^gemma$/, id: 'google', marka: 'Gemma' },
   { kalip: /^deepseek$/, id: 'deepseek', marka: 'DeepSeek' },
-  { kalip: /^glm$/, id: 'zhipu', marka: 'GLM' },
+  { kalip: /^(glm|chatglm)$/, id: 'zhipu', marka: 'GLM' },
   { kalip: /^qwen$/, id: 'alibaba', marka: 'Qwen' },
+  { kalip: /^qwq$/, id: 'alibaba', marka: 'QwQ' },
   { kalip: /^llama$/, id: 'meta', marka: 'Llama' },
   { kalip: /^(mistral|mixtral|codestral|ministral|magistral|devstral)$/, id: 'mistral' },
   { kalip: /^grok$/, id: 'xai', marka: 'Grok' },
   { kalip: /^mimo$/, id: 'xiaomi', marka: 'MiMo' },
   { kalip: /^kimi$/, id: 'moonshot', marka: 'Kimi' },
+  { kalip: /^moonshot$/, id: 'moonshot', marka: 'Moonshot' },
 ]
+
+/** Kimliğin başına yapışan şirket ya da çalıştırıcı adı: ardından tanınan bir önek geliyorsa atılır ("meta-llama-3.1"). */
+const SAHIP = /^(zhipu|zhipuai|zai|moonshotai|moonshot|xai|meta|ollama|lmstudio|alibaba)$/
 
 /** Efor sözcükleri: kimliğin sonunda, ':' sonrasında ya da "(High)" içinde. */
 const EFOR = /^(minimal|low|medium|high|xhigh|max|ultra)$/
@@ -74,11 +81,15 @@ function onekAt(s: string): string {
 }
 
 /** Kimliğin parçaları (önek atılmış, harf/sayı sınırında bölünmüş). */
-const parcala = (s: string): string[] =>
-  onekAt(s)
+const parcala = (s: string): string[] => {
+  const toks = onekAt(s)
     .split(/[-_.:@\s]+/)
     .filter(Boolean)
     .flatMap(bol)
+  const [sahip, sonraki] = toks
+
+  return sahip !== undefined && sonraki !== undefined && SAHIP.test(sahip) && SAGLAYICILAR.some(p => p.kalip.test(sonraki)) ? toks.slice(1) : toks
+}
 
 /** Kimlikte sağlayıcı öneki dışında bir aile adı (alfabetik, etiket olmayan parça) var mı ('o3' kendisi ailedir). */
 function aileVar(s: string): boolean {
@@ -184,11 +195,24 @@ export function modelAyristir(ham: string): ModelBilgi {
   if (surum.length) out.surum = surum.join('.')
   if (!out.aile && ad.length) out.aile = ad.shift()
   if (ad.length) out.varyant = ad.join('-')
-  // a provider no prefix names: the id as it came (its effort and window marks off), never a guess
-  out.gorunen = (out.saglayici ? gorunenAd(out, marka, boyut) : e.kok.replace(/\s+/g, ' ').slice(0, 48)) || raw
+  // a provider no prefix names: the id's own words, made readable (its effort and window marks off), never a guess
+  out.gorunen = (out.saglayici ? gorunenAd(out, marka, boyut) : okunur(e.kok).slice(0, 48)) || raw
   if (boyut && out.aile === 'oss') out.varyant = out.varyant ? `${out.varyant}-${boyut.toLowerCase()}` : boyut.toLowerCase()
 
   return out
+}
+
+/** Tanınmayan kimlik okunur biçimde, sırası bozulmadan: 'zephyr-orbit-3-2' → 'Zephyr Orbit 3.2'. */
+function okunur(kok: string): string {
+  const out: string[] = []
+  for (const p of kok.slice(kok.lastIndexOf('/') + 1).split(/[-_\s]+/).filter(Boolean)) {
+    const son = out[out.length - 1]
+    if (/^\d{6,}$/.test(p)) continue
+    if (/^\d{1,3}$/.test(p) && son !== undefined && /^\d{1,3}$/.test(son)) out[out.length - 1] = `${son}.${p}`
+    else out.push(p === p.toLowerCase() ? cap(p) : p)
+  }
+
+  return out.join(' ')
 }
 
 /** Bir sağlayıcının biçimiyle tam ad. */
@@ -225,173 +249,58 @@ export function kisaAd(b: ModelBilgi): string {
   return b.gorunen
 }
 
-/**
- * En kısa okunur ad (dar bir masa kartı için): Claude'da aile + sürüm ("Opus 6"); ötekilerde sayı taşıyan
- * ilk sözcük ("GPT-7", "GLM-5.3") ya da ilk iki sözcük ("Gemini 5", "Kimi K2.5"). Liste tutmaz.
- */
-export function enKisaAd(b: ModelBilgi): string {
-  if (b.saglayici === 'anthropic') return [b.aile ? cap(b.aile) : 'Claude', b.surum].filter(x => x).join(' ')
-  const words = (b.saglayici ? b.gorunen : b.gorunen.replace(/[-_]+/g, ' ')).split(' ').filter(Boolean)
-  const first = words[0] ?? ''
-  if (/\d/.test(first) || words.length < 2) return first
-
-  return `${first} ${words[1]}`
-}
-
 // —— Cetvel'in verdiği model bilgisi: aynı ham kimlik için önce o kullanılır ————————————————
 
 const CETVEL_BILGI = new Map<string, ModelBilgi>()
-const BILGI_MAX = 64
-
 const anahtar = (ham: string): string => ham.trim().toLowerCase()
-
-/** Cetvel'in ayrıştırdığı bir modeli hatırlar (en çok 64; en eskisi düşer). */
-export function cetvelBilgisi(b: ModelBilgi): void {
-  const k = anahtar(b.ham)
-  if (!k) return
-  // efor eki ayrılmış hâli de: masa modeli eksiz tutar ('gemini-4-neon-xhigh' → 'gemini-4-neon')
-  for (const key of new Set([k, anahtar(eforAyir(b.ham).kok)])) {
-    CETVEL_BILGI.delete(key)
-    CETVEL_BILGI.set(key, b)
-  }
-  while (CETVEL_BILGI.size > BILGI_MAX) {
-    const old = CETVEL_BILGI.keys().next().value
-    if (old === undefined) break
-    CETVEL_BILGI.delete(old)
-  }
-}
 
 /** Bir kimliğin bilgisi: Cetvel'inki varsa (isteğe bağlı `model_bilgi`) o, yoksa bu modülün ayrıştırması. */
 export function modelBilgisi(ham: string): ModelBilgi {
   return CETVEL_BILGI.get(anahtar(ham)) ?? modelAyristir(ham)
 }
 
-/** Yalnız testler için: Cetvel önbelleğini boşaltır. */
-export function cetvelBilgisiniSil(): void {
-  CETVEL_BILGI.clear()
+// —— model kimliği → ofisteki karakter ————————————————————————————————————————————
+
+const KARAKTER: Readonly<Record<string, MaskotAdi>> = {
+  anthropic: 'claude', openai: 'codex', google: 'yildiz', deepseek: 'deepseek', zhipu: 'glm', alibaba: 'qwen', moonshot: 'kimi', xai: 'grok', meta: 'llama',
+}
+/** Kimlik ailesini söylemiyorsa sahibi söyler: yol parçası ("z-ai/…") ya da baştaki şirket adı. */
+const SAHIP_KARAKTER: ReadonlyArray<readonly [RegExp, MaskotAdi]> = [
+  [/^(anthropic|claude)$/, 'claude'],
+  [/^openai$/, 'codex'],
+  [/^(google|gemini)$/, 'yildiz'],
+  [/^deepseek(-ai)?$/, 'deepseek'],
+  [/^(z-?ai|zhipu(ai)?|thudm)$/, 'glm'],
+  [/^qwen$/, 'qwen'],
+  [/^moonshot(ai)?$/, 'kimi'],
+  [/^x-?ai$/, 'grok'],
+  // yerel çalıştırıcılar en sonda: aile belliyse o kazanır ("ollama/qwen3:8b" baykuştur)
+  [/^(meta(-llama)?|ollama|lm-?studio|llama-?cpp)$/, 'llama'],
+]
+
+/**
+ * Bir model kimliğinin karakteri; tek karar yeri burasıdır. Önce modelin ailesi, sonra yolundaki ya da
+ * başındaki sahip adı, en son adının içinde geçen "llama" bakılır. Tanınmayan her kimlik robottur.
+ */
+export function modelMaskotu(ham: string | undefined): MaskotAdi {
+  const id = String(ham ?? '').trim().toLowerCase().slice(0, 120)
+  if (!id) return 'robot'
+  const s = modelAyristir(id).saglayici
+  if (s) return KARAKTER[s] ?? 'robot'
+  // Claude Code'un kısa adları ("opus", "sonnet") sağlayıcı öneki taşımaz
+  if (/^(opus|sonnet|haiku|fable)(?![a-z])/.test(id)) return 'claude'
+  const yol = id.split('/')
+  const son = yol.pop() as string
+  const adaylar = [...yol.reverse(), ...(/^[a-z]{2,8}\.[a-z]/.test(son) ? son.split('.').slice(0, 2) : []), son.split(/[-_.:]/)[0] as string]
+  for (const a of adaylar) {
+    const bulunan = SAHIP_KARAKTER.find(([k]) => k.test(a))
+    if (bulunan) return bulunan[1]
+  }
+
+  return /llama/.test(son) ? 'llama' : 'robot'
 }
 
 // —— Claude CLI takma adları ('opus', 'sonnet', 'opusplan'): sürüm görülen tam kimliklerden öğrenilir ——
 
-/**
- * Başlangıç değerleri: CLI'ın bugünkü üç takma adı; daha yeni bir tam kimlik görülünce kendiliğinden
- * güncellenir, başka bir aile de ilk tam kimliğiyle öğrenilir (tohumda model önerisi yoktur).
- */
-const TAKMA_TOHUM: Readonly<Record<string, string>> = { opus: '5.5', sonnet: '5.5', haiku: '5.5' }
-const takma = new Map<string, string>(Object.entries(TAKMA_TOHUM))
-const TAKMA_MAX = 16
-
-/** İki sürümü karşılaştırır ("5.10" > "5.9"). */
-export function surumKarsilastir(a: string, b: string): number {
-  const x = a.split('.').map(Number)
-  const y = b.split('.').map(Number)
-  for (let i = 0; i < Math.max(x.length, y.length); i++) {
-    const d = (x[i] ?? 0) - (y[i] ?? 0)
-    if (d !== 0) return d
-  }
-
-  return 0
-}
-
-/**
- * Bir tam Claude kimliğinden ('claude-opus-6', 'claude-fable-5-2') takma adın sürümünü öğrenir: en yüksek
- * görülen kalır. Değiştiyse true.
- */
-export function takmaAdOgren(ham: string | undefined): boolean {
-  if (!ham) return false
-  const b = modelAyristir(ham)
-  if (b.saglayici !== 'anthropic' || !b.aile || !b.surum || !/^[a-z]{3,16}$/.test(b.aile)) return false
-  const was = takma.get(b.aile)
-  if (was !== undefined && surumKarsilastir(b.surum, was) <= 0) return false
-  if (was === undefined && takma.size >= TAKMA_MAX) return false
-  takma.set(b.aile, b.surum)
-
-  return true
-}
-
-/** Öğrenilen takma adlar (kalıcı kayıt için). */
-export const takmaAdlar = (): Record<string, string> => Object.fromEntries(takma)
-
-/** Kayıttan gelen takma adları ekler (yalnız daha yeni sürümler). */
-export function takmaAdYukle(kayit: unknown): void {
-  if (!kayit || typeof kayit !== 'object') return
-  for (const [k, v] of Object.entries(kayit as Record<string, unknown>)) {
-    if (typeof v !== 'string' || !/^[a-z]{3,16}$/.test(k) || !/^\d{1,3}(\.\d{1,3}){0,2}$/.test(v)) continue
-    const was = takma.get(k)
-    if (was === undefined ? takma.size < TAKMA_MAX : surumKarsilastir(v, was) > 0) takma.set(k, v)
-  }
-}
-
-/** Yalnız testler için: takma adları başlangıç değerlerine döndürür. */
-export function takmaAdSifirla(): void {
-  takma.clear()
-  for (const [k, v] of Object.entries(TAKMA_TOHUM)) takma.set(k, v)
-}
-
-/**
- * Sayısız bir kimlik bir Claude takma adıysa ('sonnet', 'opusplan', 'claude-opus') ailesi ve öğrenilen
- * sürümü; değilse undefined.
- */
-export function takmaAdCoz(id: string): { aile: string; surum: string } | undefined {
-  const m = id.trim().toLowerCase().replace(/\[[^\]]*\]$/, '').replace(/^claude[-_ ]/, '')
-  if (m === '' || /\d/.test(m)) return undefined
-  const fams = [...takma.keys()].sort((a, b) => b.length - a.length)
-  for (const f of fams) if (m === f || m.startsWith(f)) return { aile: f, surum: takma.get(f) as string }
-
-  return undefined
-}
-
 // —— oturum karması: Cetvel ile aynı FNV-1a 32 (UTF-8) ———————————————————————————————
 
-/** Bir metnin UTF-8 baytları (çalışma ortamında TextEncoder olmasa da). */
-function utf8(text: string): number[] {
-  const out: number[] = []
-  for (const ch of text) {
-    const c = ch.codePointAt(0) ?? 0
-    if (c < 0x80) out.push(c)
-    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f))
-    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f))
-    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f))
-  }
-
-  return out
-}
-
-/** FNV-1a 32 bit, metnin UTF-8 baytları üzerinden. */
-export function fnv1a32(text: string): number {
-  let h = 0x811c9dc5
-  for (const byte of utf8(text)) {
-    h ^= byte & 0xff
-    h = Math.imul(h, 0x01000193) >>> 0
-  }
-
-  return h >>> 0
-}
-
-/**
- * Cetvel'in (isteğe bağlı, ileride gelebilecek) `oturum` alanı: "s-" + FNV-1a 32("<platform_kod>:<oturum
- * kimliği>") 8 küçük onaltılık hane (Cetvel `oturum_karma` ile aynı).
- */
-export function oturumKarmasi(platformKod: string, oturumId: string): string {
-  return `s-${fnv1a32(`${platformKod}:${oturumId}`).toString(16).padStart(8, '0')}`
-}
-
-const KIMLIK_ONEK: Readonly<Record<string, string>> = { codex: 'cx', antigravity: 'ag', claude_dis: 'cl' }
-const FNV64_OFSET = 0xcbf29ce484222325n
-const FNV64_CARPAN = 0x100000001b3n
-const U64 = 0xffffffffffffffffn
-
-/**
- * Cetvel'in bugünkü `kimlik` karması (`kimlik_karma`): platform kodu, bir 0 baytı ve yerel kimliğin
- * UTF-8 baytları üzerinde FNV-1a 64, platformun önekiyle ("cl-" + 16 onaltılık hane). Bir Claude Code
- * oturumunun kök ajanı bu karmayla yayınlanırsa bu sohbetin kendisi tanınır (yeni alan gerekmez).
- */
-export function kimlikKarma(platformKod: string, yerel: string): string {
-  let h = FNV64_OFSET
-  for (const b of [...utf8(platformKod), 0, ...utf8(yerel)]) {
-    h ^= BigInt(b)
-    h = (h * FNV64_CARPAN) & U64
-  }
-
-  return `${KIMLIK_ONEK[platformKod] ?? 'xx'}-${h.toString(16).padStart(16, '0')}`
-}

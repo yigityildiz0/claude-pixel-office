@@ -5,7 +5,7 @@ import { test } from './zaman'
 
 import type { LimitReading, Usage, Worker } from '../types'
 import { SVG_NODES, hudSvg, useHudTheme } from '../hooks/hud'
-import { MAX_FPS, capFps, svgNodes } from '../hooks/scene'
+import { MAX_FPS, capFps, svgNodes } from '../hooks/hareket'
 import { claimOf, withClaim } from '../hooks/surec'
 
 const N = Date.UTC(2026, 11, 2, 9, 0, 0)
@@ -17,8 +17,7 @@ const crew = (n: number): Worker[] => [
   ...Array.from({ length: n }, (_, i): Worker => ({ id: `a${i}`, n: i, name: `Ajan ${i + 1}`, role: 'Genel', task: '', color: '#5B8FC7', seat: i, activity: i % 3 === 0 ? 'writing' : i % 3 === 1 ? 'reading' : 'thinking', bubble: '', detail: '', tools: 3, tokensOut: 0, since: N - 20_000, joinedAt: N - 200_000 + i * 1000, model: i % 2 ? 'gpt-6.2-sol' : 'claude-sonnet-5-5', effort: 'high' })),
 ]
 const usageOf = (limits: LimitReading[]): Usage => ({ ctxPct: 40, ctxWindow: 1_000_000, limits, at: N })
-const TURN = { active: true, steps: 1, turns: 1, prompt: 'Sample task', model: 'claude-opus-5-5', effort: 'xhigh' }
-const STATS = { tools: { Read: 3 }, hired: 3, outTokens: 0, inTokens: 0, cacheRead: 0, sessionStart: N - H1 }
+const TURN = { active: true, steps: 1, turns: 1, model: 'claude-opus-5-5', effort: 'xhigh' }
 const LIMITS: LimitReading[] = [{ kind: 'seven_day', pct: 38, resetsAt: R }]
 
 const KEYFRAMES = '@keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}@keyframes juggle{0%,100%{transform:translateY(0)}50%{transform:translateY(var(--jh))}}@keyframes jump{0%,100%{transform:translateY(0)}25%{transform:translateY(-7px)}50%{transform:translateY(0)}65%{transform:translateY(-3px)}80%{transform:translateY(0)}}'
@@ -54,7 +53,7 @@ test('2.4.2: a crowded office (40 agents, every width) draws every endless anima
   useHudTheme('dark')
   let worst = 0
   for (const [width, fill] of [[260, 300], [380, 900], [900, 700], [1600, 900], [2600, 1000]] as Array<[number, number]>) {
-    const hud = hudSvg({ workers: crew(40), feed: [], usage: usageOf(LIMITS), turn: TURN, stats: STATS, now: N, motion: true, width, fill })
+    const hud = hudSvg({ workers: crew(40), usage: usageOf(LIMITS), turn: TURN, now: N, motion: true, width, fill })
     const endless = hud.svg.match(/animation:[^;"]*infinite/g) ?? []
     expect(endless.length).toBeGreaterThan(0)
     // not one endless animation left to run at the screen's rate: each carries steps()
@@ -63,7 +62,7 @@ test('2.4.2: a crowded office (40 agents, every width) draws every endless anima
     expect(svgNodes(hud.svg)).toBeLessThanOrEqual(SVG_NODES)
     worst = Math.max(worst, svgNodes(hud.svg))
   }
-  // (the fullest office, 26 desks, is some 1 450 elements; the ceiling is not the usual case)
+  // (the fullest house, 40 rooms; the ceiling is not the usual case)
   expect(worst).toBeGreaterThan(300)
   expect(SVG_NODES).toBeGreaterThan(worst)
 })

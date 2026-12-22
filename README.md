@@ -98,7 +98,7 @@ When the job changes, the new things arrive in a box.
 
 ### See it full without spending a token
 
-`/ofis demo` fills the room with a pretend team for three minutes; `/ofis demo 40` picks the size (0 to 150) and `/ofis demo stop` ends it. It calls no model, touches no figures and steps aside as soon as a real agent starts. The pane says it is a demo the whole time.
+`/ofis demo` fills the room with a pretend team for three minutes; `/ofis demo 40` picks the size (0 to 150) and `/ofis demo stop` ends it. It calls no model, touches no figures and steps aside as soon as a real agent starts, someone waits for you or a limit notice appears. The pane says it is a demo the whole time.
 
 ## Tabs, settings and languages
 
@@ -323,7 +323,7 @@ Sırasıyla: kod, okuma, arama, sınama, komut, plan, inceleme, web, tasarım, g
 
 ### Token harcamadan dolu hâlini gör
 
-`/ofis demo` odayı üç dakikalığına uydurma bir ekiple doldurur; `/ofis demo 40` kişi sayısını seçer (0-150), `/ofis demo dur` bitirir. Model çağırmaz, sayaçlara dokunmaz, gerçek bir ajan başlayınca hemen çekilir. Panel bu süre boyunca bunun gösteri olduğunu yazar.
+`/ofis demo` odayı üç dakikalığına uydurma bir ekiple doldurur; `/ofis demo 40` kişi sayısını seçer (0-150), `/ofis demo dur` bitirir. Model çağırmaz, sayaçlara dokunmaz; gerçek bir ajan başlayınca, biri seni bekleyince ya da limit uyarısı çıkınca hemen çekilir. Panel bu süre boyunca bunun gösteri olduğunu yazar.
 
 ## Sekmeler, ayarlar ve diller
 

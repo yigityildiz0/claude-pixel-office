@@ -2,6 +2,11 @@
 
 All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
 
+## 4.1.1 (2026-12-22)
+
+### Fixed
+- The demo no longer hides a real notice: when your allowance runs out or you are signed out, it ends and the card shows. While such a notice is up, `/ofis demo` says why it will not start.
+
 ## 4.1.0 (2026-12-22)
 
 ### Added

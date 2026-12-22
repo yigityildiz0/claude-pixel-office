@@ -4,7 +4,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Usage, Worker } from '../types'
 import { anlariIsle } from '../hooks/anlar'
 import { bul } from '../hooks/defter'
-import { gosteriEkibi, gosteriTuru } from '../hooks/gosteri'
+import { gercekVar, gosteriEkibi, gosteriTuru, surenGosteri } from '../hooks/gosteri'
 import { hamSahne } from '../hooks/hud'
 import { MASA_UST } from '../hooks/oda-esya'
 import { UST } from '../hooks/oda-plan'
@@ -140,4 +140,15 @@ test('D41-6: kişinin dokunma alanı başını da kapsar (üstteki eşya alanı 
       expect([sutun, satir, n, id, oran >= 0.6]).toEqual([sutun, satir, n, id, true])
     }
   }
+})
+
+test('D41-7: hak bitince ya da giriş düşünce gösteri çekilir, kilit kartı görünür', () => {
+  const g = { n: 6, bas: N }
+  for (const id of ['kota-haftalik', 'kota-oturum', 'giris-gerek', 'hesap-kilit', 'kredi-bitti']) {
+    const kilitli = { ...boss, act: { at: N, seen: N, loops: [{ id, at: N, until: N + 60_000, global: true }] } } as unknown as Worker
+    expect([id, gercekVar([kilitli], N + 1000), surenGosteri(g, [kilitli], N + 1000)]).toEqual([id, true, undefined])
+    // kilit kalkınca yeniden denenebilir
+    expect([id, gercekVar([kilitli], N + 61_000)]).toEqual([id, false])
+  }
+  expect(surenGosteri(g, [boss], N + 1000)).toEqual(g)
 })

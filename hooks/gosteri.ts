@@ -2,7 +2,7 @@
 // girer; çalışanların kaydına, sayaçlara ve maliyete yazılmaz. Ekip saatin işlevidir: aynı anda hep aynı kare çıkar.
 import type { GosteriDurumu, Turn, Worker } from '../types'
 import { sec } from './dil'
-import { durumOf } from './kisi'
+import { durumOf, kilitOf } from './kisi'
 
 export type Gosteri = GosteriDurumu
 /** Gösteri kendiliğinden bu kadar sonra biter. */
@@ -25,9 +25,9 @@ export function komutOf(args: string | undefined): Komut {
 export const gosteriYazisi = (): string => sec('Gösteri, gerçek değil', 'Demo, not real', 'Vorführung, nicht echt', 'Demostración, no es real', 'Démo, rien de réel')
 export const gosteriKisisi = (w: Pick<Worker, 'id'>): boolean => w.id.startsWith('gosteri-')
 
-/** Gerçekten çalışan bir alt ajan ya da seni bekleyen biri varsa gösteri onu gizlememeli. */
+/** Gerçekten çalışan bir alt ajan, seni bekleyen biri ya da kilit (hak bitti, giriş düştü) varsa gösteri onu gizlememeli. */
 export const gercekVar = (workers: readonly Worker[], now: number): boolean =>
-  workers.some(w => (w.id === 'boss' ? durumOf(w, now) === 'bekliyor' : w.endedAt === undefined && w.activity !== 'leaving'))
+  kilitOf(workers, now) !== undefined || workers.some(w => (w.id === 'boss' ? durumOf(w, now) === 'bekliyor' : w.endedAt === undefined && w.activity !== 'leaving'))
 /** Süren gösteri; süresi dolduysa, saat geri alındıysa ya da gerçek iş geldiyse yoktur. */
 export const surenGosteri = (g: Gosteri | null | undefined, gercek: readonly Worker[], now: number): Gosteri | undefined =>
   g && now - g.bas < GOSTERI_MS && now - g.bas > -2000 && !gercekVar(gercek, now) ? g : undefined

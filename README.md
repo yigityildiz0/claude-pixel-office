@@ -2,6 +2,10 @@
 
 # Pixel Office for Claude Code
 
+<p align="center">
+  <img src="assets/logo.svg" width="112" height="112" alt="Claude Pixel Office logo: crowned pixel fox working at a cozy desk">
+</p>
+
 **A Claude Code mod that shows the work of your chat as one live pixel-art office, seen from above.**
 
 > [!IMPORTANT]

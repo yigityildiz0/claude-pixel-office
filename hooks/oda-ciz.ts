@@ -7,7 +7,7 @@ import type { Hal } from './turler'
 import { dil } from './dil'
 import type { MaskotAdi, Poz } from './maskot-ortak'
 import { MASKOTLAR } from './maskotlar'
-import { ARAC, akvaryum, BALON, MASA_UST, UFAK, ZEMIN, atari, bolme, buzdolabi, cizimMasasi, duvarRafi, erzak, kapiAcik, haftaCizelgesi, kanepe, kanepeSirt, kapi, kitaplik, masa, masaTenisi, mutfak, okumaKoltugu, patronKoltugu, pencere, saat, saksiPencere, sandalye, sebil, sunucu, tablo, testTezgahi, toplanti, yazici, yaziTahtasi } from './oda-esya'
+import { ARAC, akvaryum, BALON, MASA_UST, UFAK, ZEMIN, atari, bolme, buzdolabi, cizimMasasi, duvarRafi, erzak, kapiAcik, haftaCizelgesi, kanepe, kanepeSirt, kapi, kitaplik, masa, masaTenisi, mutfak, okumaKoltugu, patronKoltugu, pencere, saat, saksiPencere, sandalye, sarmasik, sebil, sunucu, tablo, testTezgahi, toplanti, yazici, yaziTahtasi } from './oda-esya'
 import type { IsAraci, MasaTonu } from './oda-esya'
 import { KENAR, PANO_GECIT, kisalt, odaPlan, panoBoy, svgYazi, yaziBoyu, yaziEn } from './oda-plan'
 import type { DuvarKalem, Durum, OdaGirdi, OdaPlan } from './oda-plan'
@@ -116,7 +116,7 @@ const ritimOf = (d: Durum, a: IsAraci, no: number, koltuk: boolean): { a: Poz; b
 
 export type OdaResim = { svg: string; width: number; height: number; plan: OdaPlan; yazilar: YaziKutusu[] }
 /** Panelin resim sınırı 131.072 karakter; hareket ve tepki payı bırakılır. */
-export const BUTCE = 118000
+export const BUTCE = 122000
 /** Ayrıntı düzeyi 2 → 0: sınıra yaklaşan kalabalıkta önce masa üstü ufaklıklar, sonra şapkalar, en son masadaki poz çeşidi bırakılır (durumu rozet söyler). */
 export const odaSvg = (g: OdaSahne, plan: OdaPlan = odaPlan(g)): OdaResim => {
   const ad = `${g.W}x${g.H}:${plan.yerler.length}`
@@ -240,6 +240,17 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
   const [bAd, bIs, bDuvar] = yaziBoyu(k)
   Object.assign(BOY, { a: bAd, k: bAd, ai: bIs, ki: bIs, d: bDuvar, dr: bDuvar, l: bDuvar, g: 9 })
   const yaz = (x: number, y: number, s: string, c: string, orta = false) => { kutula(x, y, s, c, orta ? 0.5 : 0); yazilar.push(`<text x="${Math.round(x)}" y="${Math.round(y)}" class="${c}${orta ? ' o' : ''}">${kac(s)}</text>`) }
+  /** Duvar saatinin altı: gerçek saat. Dakikalar resmin içinde ilerler, yeni resim istemez. */
+  const saatYaz = (x: number, y: number) => {
+    const m0 = Math.floor(now / 60_000) * 60_000
+    const d0 = g.saat.h * 60 + g.saat.m + (Math.floor(now / 60_000) % 5)
+    kutula(x, y, '00:00', 'd', 0.5)
+    for (let j = 0; j < 8; j++) {
+      const d = (d0 + j) % 1440
+      const t = `<text x="${Math.round(x)}" y="${Math.round(y)}" class="d o">${String(Math.floor(d / 60)).padStart(2, '0')}:${String(d % 60).padStart(2, '0')}</text>`
+      yazilar.push(j ? gorun(t, m0 + j * 60_000, m0 + (j < 7 ? j + 1 : 60) * 60_000) : gizle(t, m0 + 60_000, m0 + 3_600_000))
+    }
+  }
   const levha = (x: number, y: number, ew: number, ad: string, is: string | undefined, c: 'a' | 'k') => {
     if (!L.etiket) return
     const en = ew * k - 8
@@ -305,6 +316,7 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
     else if (q.tur === 'erzak') ek(`er${g.kalan}`, () => erzak(g.kalan), ox(42), y0 + Math.max(2, Math.floor((boy - 25) / 2)))
     else if (q.tur === 'tablo') ek('tb' + (q.no % 2), () => tablo(q.no), q.x, y0 + 5 + Math.floor((boy - 20) / 2))
     else if (q.tur === 'raf') ek('rf', duvarRafi, q.x, y0 + 5 + Math.floor((boy - 20) / 2))
+    else if (q.tur === 'sarmasik') ek('sm', sarmasik, q.x, y0 + 4)
     else if (q.tur === 'kapi') ek(`kp${boy}`, () => kapi(boy + L.yaziH + 1), q.x, y0 + 2)
     // (levhaya sığmayan zaman hak rafının altında zaten yazar)
     if (q.tur === 'kapi' && g.yazi.kapi?.every(t => yaziEn(t, bDuvar, true) <= 28 * k - 2)) {
@@ -321,17 +333,39 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
       if (sut >= 21) g.yazi.gunler.forEach((t, i) => { kutula((q.x + 5) * k + sut * (i + 0.5), by * k + 4 * k + 9, t, 'g', 0.5); yazilar.push(`<text x="${Math.round((q.x + 5) * k + sut * (i + 0.5))}" y="${by * k + 4 * k + 9}" class="g o">${kac(t)}</text>`) })
     }
     const s = q.yazi
-    if (s.length === 1) yaz((q.x + q.w / 2) * k, ey, s[0]!, 'd', true)
+    if (q.tur === 'saat' && C) saatYaz((q.x + q.w / 2) * k, ey)
+    else if (s.length === 1) yaz((q.x + q.w / 2) * k, ey, s[0]!, 'd', true)
     else if (s.length === 3) {
       const a = (q.x + 1) * k
       const b = (q.x + q.w - 1) * k
-      const [e1, e2, e3] = s.map(t => yaziEn(t, bDuvar, true)) as [number, number, number]
-      yaz(a, ey, s[0]!, 'd')
-      kutula(b, ey, s[2]!, 'd', 1)
-      yazilar.push(`<text x="${b}" y="${Math.round(ey * 10) / 10}" class="d" text-anchor="end">${kac(s[2]!)}</text>`)
-      // ortadaki, altındaki bayrağa yaklaşır ama iki yanındakine değmez
-      const hedef = (q.x + 5 + (g.biter ?? 0.6) * (q.w - 13)) * k
-      if (s[1]) yaz(Math.max(a + e1 + 8 + e2 / 2, Math.min(b - e3 - 8 - e2 / 2, hedef)), ey, s[1], g.biter !== undefined && g.biter < 1 ? 'dr' : 'd', true)
+      // her söz kendi işaretinin altındadır; ikisi birbirine değecekse önce bayrağınki, sonra iğneninki kayar
+      const X = (t: number): number => (q.x + 5.5 + Math.round(t * (q.w - 13))) * k
+      const igne = X(g.olculdu === false ? 0 : g.simdi)
+      const dene = (u: readonly string[]) => {
+        const [e1, e2, e3] = u.map(t => yaziEn(t, bDuvar, true)) as [number, number, number]
+        const sag = b - e3 - 8 - e2 / 2
+        const bayrak = Math.max(a + e2 / 2, Math.min(sag, g.biter === undefined ? (igne + X(1)) / 2 : X(g.biter)))
+        const x1 = Math.max(a + e1 / 2, igne)
+        const x2 = Math.min(sag, Math.max(bayrak, u[0] ? x1 + e1 / 2 + 8 + e2 / 2 : 0))
+        const x0 = Math.min(x1, u[1] ? x2 - e2 / 2 - 8 - e1 / 2 : b - e3 - 8 - e1 / 2)
+        return { u, x2, x0, sigar: !!u[0] && x0 - e1 / 2 >= a - 0.5 && Math.abs(x0 - igne) <= e1 / 2 + 2 }
+      }
+      const y = dene(s)
+      if (y.sigar) yaz(y.x0, ey, y.u[0]!, 'd', true)
+      else if (g.yazi.hafta[0]?.[0]) {
+        const simdi = g.yazi.hafta[0][0]
+        // altında yer yok: söz çizelgenin içinde, iğnenin hemen yanında durur (başka günün altında yanlış okunurdu)
+        const e = yaziEn(simdi, bDuvar, true)
+        const cy = (cizY(y0, boy) + cizH(boy) - 11) * k - 1
+        const engel = g.biter !== undefined && g.biter < 1 ? X(g.biter) : X(1)
+        const sagda = igne + 5 * k + e <= engel - 2
+        // alçak çizelgede gün adlarına değecekse yazılmaz: iğne kendini anlatır
+        const bos = ((q.w - 13) / 7) * k < 21 || cy - bDuvar * 0.8 >= cizY(y0, boy) * k + 4 * k + 11
+        if (bos && (sagda || igne - 5 * k - e >= (q.x + 3) * k)) yaz(sagda ? igne + 5 * k + e / 2 : igne - 5 * k - e / 2, cy, simdi, 'g', true)
+      }
+      if (y.u[1]) yaz(y.x2, ey, y.u[1], g.biter !== undefined && g.biter < 1 ? 'dr' : 'd', true)
+      kutula(b, ey, y.u[2]!, 'd', 1)
+      yazilar.push(`<text x="${b}" y="${Math.round(ey * 10) / 10}" class="d dy" text-anchor="end">${kac(y.u[2]!)}</text>`)
     }
   }
   for (const q of L.duvar) kalemCiz(q, 5, L.nesneH, duvar)
@@ -404,7 +438,7 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
       const govde = q.b ? `<g class="s${no % 2}"><g>${tek(poz)}</g><g>${tek(q.b)}</g></g>` : tek(poz)
       ic = gizle(ic, q.t0, q.t1) + gorun(q.css ? `<g style="${q.css}">${govde}</g>` : govde, q.t0, q.t1)
       rozetsiz = [Math.min(rozetsiz?.[0] ?? q.t0, q.t0), Math.max(rozetsiz?.[1] ?? 0, q.t1)]
-      if (q.rozet) { const v = tanim('b' + q.rozet, () => BALON[q.rozet!]); ust.push(gorun(`<use href="#${v.id}" x="${fx + (q.ayna ? -2 : 25)}" y="${yeri('dur') + (cl ? 4 : -1)}"/>`, q.t0, q.t1)) }
+      if (q.rozet) { const v = tanim('b' + q.rozet, () => BALON[q.rozet!], I.rozet); ust.push(gorun(`<use href="#${v.id}" x="${fx + (q.ayna ? -2 : 25)}" y="${yeri('dur') + (cl ? 4 : -1)}"/>`, q.t0, q.t1)) }
     }
     ekle(z, o.gizli ? gizle(ic, o.gizli[0], o.gizli[1]) : ic)
     // hâlini söyleyen rozet
@@ -412,8 +446,8 @@ const odaCiz = (g: OdaSahne, tam: OdaPlan, ayrinti: 0 | 1 | 2, tekPoz = false, k
     const a = uyuyor ? undefined : d === 'takildi' && o.ek === 'deneyen' ? 'deneyen' : d === 'bekliyor' || d === 'takildi' || d === 'bitti' || d === 'dusunuyor' ? d : undefined
     const fy = yeri(p)
     let ro = ''
-    if (uyuyor) ro = `<use href="#${tanim('buyku', () => BALON.uyku).id}" x="${fx + 27}" y="${fy + (cl ? 8 : 0)}"/>`
-    else if (a) ro = `<use href="#${tanim('b' + a, () => BALON[a]).id}" x="${fx + (d === 'bitti' ? (cl ? 32 : 28) : cl ? 25 : 26)}" y="${fy + (d === 'bitti' ? (cl ? 2 : -3) : cl ? (sapka ? 2 : 4) : -1)}"/>`
+    if (uyuyor) ro = `<use href="#${tanim('buyku', () => BALON.uyku, I.rozet).id}" x="${fx + 27}" y="${fy + (cl ? 8 : 0)}"/>`
+    else if (a) ro = `<use href="#${tanim('b' + a, () => BALON[a], I.rozet).id}" x="${fx + (d === 'bitti' ? (cl ? 32 : 28) : cl ? 25 : 26)}" y="${fy + (d === 'bitti' ? (cl ? 2 : -3) : cl ? (sapka ? 2 : 4) : -1)}"/>`
     if (ro) { if (r) ro = `<g class="n${(no + 1) % 2}">${ro}</g>`; if (rozetsiz) ro = gizle(ro, rozetsiz[0], rozetsiz[1]); ust.push(o.gizli ? gizle(ro, o.gizli[0], o.gizli[1]) : ro) }
   }
   const sapkaRenk: Renkler = {}
@@ -580,12 +614,13 @@ kSSSSSSSSSSSSSk
 
   // ---------------------------------------------------------------- desen tanımları
   const D = sakli(`d${isikAdi}${L.duvarH % 32}`, () => {
+    // geniş, sakin tahtalar: zemin geride kalır, kişiler öne çıkar
     const zemin = iz(96, 32)
     for (let r = 0; r < 4; r++) {
-      for (let q = 0; q < 3; q++) kutu(zemin, q * 32, r * 8, 32, 8, 'abcab'[(r * 2 + q * 3) % 5]!)
+      kutu(zemin, 0, r * 8, 96, 8, 'abac'[r]!)
       kutu(zemin, 0, r * 8 + 7, 96, 1, 'd')
-      for (const x of [(r * 41) % 96, (r * 41 + 53) % 96]) kutu(zemin, x, r * 8, 1, 7, 'd')
-      for (let q = 0; q < 4; q++) kutu(zemin, (r * 29 + q * 23) % 90, r * 8 + 2 + (q % 3), 4 + (q % 3) * 2, 1, q % 2 ? 'b' : 'c')
+      kutu(zemin, (r * 41 + 9) % 96, r * 8, 1, 7, 'd')
+      for (let q = 0; q < 3; q++) kutu(zemin, (r * 29 + q * 31) % 88, r * 8 + 2 + (q % 3), 5 + (q % 3) * 2, 1, q % 2 ? 'b' : 'c')
     }
     const n = 26
     let isin = ''
@@ -605,10 +640,10 @@ kSSSSSSSSSSSSSk
 
   parca.sort((a, b) => a.z - b.z)
   const koyuYazi = I.tema === 'dark' || evre === 'gece' || g.hak === 'bitti'
-  const stil = `<style>${C ? HAREKET_CSS + SAKIN : ''}.o{text-anchor:middle}text{font-family:Bahnschrift,'DIN Alternate','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-stretch:87%}.a,.k{font-size:${bAd}px;font-weight:600}.ai,.ki{font-size:${bIs}px}.a{fill:#FFF6E2}.ai{fill:#FFE9C4;opacity:.86}.k,.ki{fill:#2E1B08}.d,.dr{font-size:${bDuvar}px;font-weight:600;fill:${koyuYazi ? '#FFF1D8' : '#4A3630'}}.l{font-size:${bDuvar}px;font-weight:600;fill:#5A2A12}.g{font-size:9.5px;fill:${evre === 'gece' || g.hak === 'bitti' ? '#241B33' : '#6B5A54'}}.dr{fill:${koyuYazi ? '#FFA79A' : '#B3262F'}}</style>`
+  const stil = `<style>${C ? HAREKET_CSS + SAKIN : ''}.o{text-anchor:middle}text{font-family:Bahnschrift,'DIN Alternate','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;font-stretch:87%}.a,.k{font-size:${bAd}px;font-weight:600}.ai,.ki{font-size:${bIs}px}.a{fill:#FFF6E2}.ai{fill:#FFE9C4;opacity:.86}.k,.ki{fill:#2E1B08}.d,.dr{font-size:${bDuvar}px;font-weight:600;fill:${koyuYazi ? '#FFF1D8' : '#4A3630'}}.l{font-size:${bDuvar}px;font-weight:600;fill:#5A2A12}.g{font-size:9.5px;fill:${evre === 'gece' || g.hak === 'bitti' ? '#241B33' : '#6B5A54'}}.dy{fill:${koyuYazi ? '#8FE0A6' : '#1F6E3C'}}.dr{fill:${koyuYazi ? '#FFA79A' : '#B3262F'}}</style>`
   const kat = (s: readonly string[]) => s.join('')
   const golgeYol = golge.length ? `<path fill="${O.golge}" opacity=".24" d="${golge.join('')}"/>` : ''
   const cerceve = kirp ? `width="${kirp.w * k}" height="${kirp.h * k}" viewBox="${kirp.x * k} ${kirp.y * k} ${kirp.w * k} ${kirp.h * k}"` : `width="${L.W}" height="${L.H}" viewBox="0 0 ${L.W} ${L.H}"`
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" lang="${dil()}" ${cerceve}>${stil}<defs>${D}${defs.join('')}</defs><g transform="scale(${k})" shape-rendering="crispEdges">${kat(arka)}${kat(isinlar)}${kat(isik)}${golgeYol}${kat(duvar)}<rect y="${L.duvarH - 1}" width="${w}" height="3" fill="${O.golge}" opacity=".2"/>${parca.map(q => q.s).join('')}${kenar}${kat(ust)}</g>${kat(yazilar)}${kayanYazi.length ? gorun(kat(kayanYazi), kayma!.at + DIZ_MS - 60, now + 60_000) : ''}${ek}</svg>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" lang="${dil()}" ${cerceve}>${stil}<defs>${D}${defs.join('')}</defs><g transform="scale(${k})" shape-rendering="crispEdges">${kat(arka)}${kat(isinlar)}${kat(isik)}${golgeYol}${kat(duvar)}<g fill="${O.golge}"><rect y="${L.duvarH - 1}" width="${w}" height="3" opacity=".2"/><rect y="${L.duvarH + 2}" width="${w}" height="5" opacity=".08"/><path opacity=".09" d="M${KENAR} ${L.duvarH}h4v${h}h-4zM${w - KENAR - 4} ${L.duvarH}h4v${h}h-4z"/></g>${parca.map(q => q.s).join('')}${kenar}${kat(ust)}</g>${kat(yazilar)}${kayanYazi.length ? gorun(kat(kayanYazi), kayma!.at + DIZ_MS - 60, now + 60_000) : ''}${ek}</svg>`
   return { svg, width: L.W, height: L.H, plan: L, yazilar: kutular }
 }

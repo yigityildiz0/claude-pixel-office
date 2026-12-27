@@ -1,4 +1,4 @@
-// Resource guard shared by the mods (kota-bandi and piksel-ofis keep an identical copy of this file): what a mod
+// Resource guard (kota-bandi has one of its own, on the same rules): what a mod
 // writes to disk is rotated and capped, what it keeps in memory is bounded, and what it does in the background
 // stretches when nobody is looking. Pure functions where possible; the disk work goes through `$.fs` (list, read,
 // write) and one short `node` child for the removal itself (the engine's `$.fs` cannot remove a file), and it never
@@ -9,9 +9,6 @@ export const SEC = 1_000
 export const MIN = 60 * SEC
 export const HOUR = 60 * MIN
 export const DAY = 24 * HOUR
-
-export type { Lang } from './dil'
-import type { Lang } from './dil'
 
 // ------------------------------------------------------------------ memory: nothing grows without a bound
 
@@ -267,51 +264,6 @@ export async function sweepIfDue($: EngineInterface, dir: string, rules: readonl
 }
 
 // ------------------------------------------------------------------ the health line
-
-export type Health = { files: number; bytes: number; lastAt?: number; removed: number; freed: number }
-
-/** What the folders hold now (files and bytes, every file, the mark included) and when they were last swept. */
-export async function healthOf($: EngineInterface, dirs: readonly string[], markDir?: string): Promise<Health> {
-  let files = 0
-  let bytes = 0
-  for (const d of dirs) {
-    for (const e of await entriesOf($, d)) {
-      files++
-      bytes += e.size
-    }
-  }
-  const mark = await readMark($, markDir ?? (dirs[0] as string))
-
-  return { files, bytes, removed: mark?.removed ?? 0, freed: mark?.freed ?? 0, ...(mark ? { lastAt: mark.at } : {}) }
-}
-
-export function sizeText(bytes: number, lang: Lang = 'tr'): string {
-  const n = Math.max(0, bytes)
-  const f = (v: number) => (lang === 'tr' ? v.toFixed(1).replace('.', ',') : v.toFixed(1))
-  if (n < 1024) return `${Math.round(n)} B`
-  if (n < 1024 * 1024) return `${f(n / 1024)} KB`
-
-  return `${f(n / 1024 / 1024)} MB`
-}
-
-function agoText(ms: number, lang: Lang): string {
-  const m = Math.max(0, Math.floor(ms / MIN))
-  if (lang === 'tr') return m < 1 ? 'az önce' : m < 60 ? `${m} dk önce` : m < 48 * 60 ? `${Math.floor(m / 60)} sa önce` : `${Math.floor(m / 1440)} gün önce`
-
-  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 48 * 60 ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 1440)} d ago`
-}
-
-/** One line for the settings: `Kaynak kullanımı: 23 dosya · 4,6 KB · son temizlik 2 sa önce`. */
-export function healthLine(h: Health, lang: Lang, now: number): string {
-  if (lang === 'tr') {
-    const last = h.lastAt === undefined ? 'henüz temizlik yok' : `son temizlik ${agoText(now - h.lastAt, lang)}${h.removed > 0 ? ` (${h.removed} dosya, ${sizeText(h.freed, lang)} silindi)` : ''}`
-
-    return `Kaynak kullanımı: ${h.files} dosya · ${sizeText(h.bytes, lang)} · ${last}`
-  }
-  const last = h.lastAt === undefined ? 'no cleanup yet' : `last cleanup ${agoText(now - h.lastAt, lang)}${h.removed > 0 ? ` (${h.removed} files, ${sizeText(h.freed, lang)} removed)` : ''}`
-
-  return `Resource use: ${h.files} ${h.files === 1 ? 'file' : 'files'} · ${sizeText(h.bytes, lang)} · ${last}`
-}
 
 // ------------------------------------------------------------------ big files are never read whole into memory
 

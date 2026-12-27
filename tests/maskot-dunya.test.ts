@@ -54,10 +54,12 @@ test('altı yeni karakterin yazma kareleri ve özel hareketi ayrıdır', () => {
   expect(dolu('uyu')).toBeLessThan(dolu('dur') * 0.7)
 })
 
-test('yayın kopyası aynı anahtarları taşır, yerel çizimleri ve adları taşımaz', () => {
+test('yayın kopyası aynı anahtarları taşır, yerel Codex çizimini ve adları taşımaz', () => {
   expect(Object.keys(GENEL).sort()).toEqual(Object.keys(YEREL).sort())
   expect(/harici|clawd/i.test(JSON.stringify(Object.values(GENEL).map(m => [m.ad, m.renk])))).toBe(false)
   // yayın paketinde kadro zaten budur: karşılaştırılacak ikinci çizim yoktur
-  if (YEREL !== GENEL) for (const ad of ['claude', 'codex', 'gezegen'] as const) expect(GENEL[ad].ciz('dur').p.join('|') === YEREL[ad].ciz('dur').p.join('|')).toBe(false)
+  // Claude'un karakteri ikisinde de Clawd'dır
+  expect(GENEL.claude).toBe(YEREL.claude)
+  if (YEREL !== GENEL) for (const ad of ['codex', 'gezegen'] as const) expect(GENEL[ad].ciz('dur').p.join('|') === YEREL[ad].ciz('dur').p.join('|')).toBe(false)
   for (const ad of Object.keys(DUNYA) as Array<keyof typeof DUNYA>) expect(GENEL[ad]).toBe(YEREL[ad])
 })

@@ -3,7 +3,7 @@
 # Pixel Office for Claude Code
 
 <p align="center">
-  <img src="assets/logo.svg" width="112" height="112" alt="Claude Pixel Office logo: crowned pixel fox working at a cozy desk">
+  <img src="assets/logo.svg" width="112" height="112" alt="Claude Pixel Office logo: a crowned orange pixel creature, Clawd, at a cozy desk">
 </p>
 
 **A Claude Code mod that shows the work of your chat as one live pixel-art office, seen from above.**
@@ -26,13 +26,26 @@
   <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Changelog-what%20changed-6E40C9?style=for-the-badge" alt="Changelog"></a>
 </p>
 
+![Agents walk in through the door and sit down, one leaves, one goes to the front desk to ask for permission](docs/img/office.gif)
+
+<sub>Sample picture. Every picture on this page is drawn by the mod's own code with a made-up team; none is a screenshot of a real chat.</sub>
+
 One look at the pane answers three things: who is doing what, who is stuck, and who is waiting for you.
 
-```
-/plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office
-```
+## Start in three steps
 
-![Agents walk in through the door and sit down, one leaves, one goes to the front desk to ask for permission](docs/img/office.gif)
+1. **Install.** Open a chat in Claude Code, paste this line where you normally type your message, and press Enter. (It is not a PowerShell or Terminal command.)
+
+   ```
+   /plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office
+   ```
+
+2. **Load it.** In a chat that was already open, type `/reload-plugins` and press Enter. A new chat needs nothing.
+3. **Look.** In the desktop app and VS Code the office opens beside the chat by itself. Anywhere else type `/ofis`. No agents running yet? `/ofis demo` fills the room with a pretend team and spends no tokens.
+
+Needs Claude Code 2.1.354 or newer. If a step does not work, see [Installation](#installation) and [FAQ](#faq-and-troubleshooting).
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -68,9 +81,9 @@ The window, the clock, the week chart and reset times follow your computer's tim
 
 ![Every character in eight poses](docs/img/characters.png)
 
-Fox: Claude. Penguin: Codex. Star: Gemini and Antigravity. Whale: DeepSeek. Stone golem: GLM. Owl: Qwen. Moon: Kimi. Astronaut: Grok. Llama: Llama and local runners. Paper bag: Other, a further outside platform. **Robot: any other model, under its own name.**
+Clawd, the orange block creature: Claude. Penguin: Codex. Star: Gemini and Antigravity. Whale: DeepSeek. Stone golem: GLM. Owl: Qwen. Moon: Kimi. Astronaut: Grok. Llama: Llama and local runners. Paper bag: Other, a further outside platform. **Robot: any other model, under its own name.**
 
-The character follows the platform or the model's own identifier, so a new version of a known family needs no update. All drawings are original.
+The character follows the platform or the model's own identifier, so a new version of a known family needs no update. Clawd is Anthropic's character, drawn here as a fan version; every other drawing is original.
 
 ## What the desks say
 
@@ -93,23 +106,46 @@ An agent waiting for its own helper or a background job counts as working. If th
 
 When the job changes, the new things arrive in a box.
 
-## Playing with it
+## What every button does
 
-- **Click** anyone in the room, or things standing in it, for a reaction. Characters and objects each answer in their own way, and clicking again takes it further. *Take the whip* turns the click into a crack. Both work in the desktop app, and nothing reaches the model.
-- **Tell it to hurry** is the one button that talks to Claude: it sends *Move faster: skip any unnecessary step.* to the chat, at most once a minute. If you have a draft in the message box, the sentence waits there for you. It never turns on a paid fast mode.
+![Three clicks: the developer answers, the whip cracks over the same desk, the context cooler drips](docs/img/play.png)
+
+| Button | What it really does | Reaches Claude? |
+|---|---|:-:|
+| **Office** / **Meters** | Switches between the room and the figures. | No |
+| A click in the room | The person or thing you clicked answers with a move and a line. Click again and it goes further. | No |
+| **Take the whip** / **Put the whip back** | Turns your click into a whip crack: people flinch, then hurry or protest; things shake. A rope frame shows that you hold it. **It is a joke: no agent works any faster.** | No |
+| **Tell it to hurry** | Sends one line to the chat in your name: *Move faster: skip any unnecessary step.* At most once a minute, and only while something is running. If you have a draft in the message box, the line waits there for you. It never turns on a paid fast mode. | **Yes** |
+| A name in the list | Opens the conversation of that Claude agent. | No |
+| **Open**, on a call for you | Opens the agent that is waiting for you. | No |
+| **Settings** | Folds out motion, language and the count of surprises you have found. | No |
+| **Refresh**, under Meters | Counts the context or the cost again. | No |
+| **End the demo** | Sends the pretend team home. | No |
+
+Clicking in the room and the whip work in the desktop app only.
+
 - **The room follows the work.** A red test turning green, a finished plan, a release, a new allowance: each has its own short moment. Nothing is celebrated while someone is waiting for you.
 - **Surprises.** Small things are hidden in the room. **Settings** shows how many you have found, not what they are.
 
 ### See it full without spending a token
 
-`/ofis demo` fills the room with a pretend team for three minutes; `/ofis demo 40` picks the size (0 to 150) and `/ofis demo stop` ends it. It calls no model, touches no figures and steps aside as soon as a real agent starts, someone waits for you or a limit notice appears. The pane says it is a demo the whole time.
+`/ofis demo` fills the room with a pretend team for three minutes; `/ofis demo 40` picks the size (1 to 150) and `/ofis demo stop` ends it. It calls no model, touches no figures and steps aside as soon as a real agent starts, someone waits for you or a limit notice appears. The pane says it is a demo the whole time.
 
 ## Tabs, settings and languages
 
 - **Office:** the room and the list. Click a Claude agent in the list to open its conversation.
 - **Meters:** context broken down, allowance left with a forecast, cost at API list prices.
 
-**Settings** folds open: motion on or off, language (English, Turkish, German, Spanish, French; the app's own language until you choose) and picture size (70 to 130 %). Your choice holds in every chat on this computer. In the desktop app, light or dark follows the app. The pane fits from a narrow column to a full screen; in a terminal it is text only.
+| Setting | Where | Values | Default |
+|---|---|---|---|
+| Motion | **Settings** in the pane | on, off | on |
+| Language | **Settings** in the pane | English, Turkish, German, Spanish, French | the app's own language |
+| Open by itself (`otomatikAc`) | `/plugin`, the mod's options | on, off | on; desktop app and VS Code only |
+| Light or dark | nothing to set | follows the app | |
+
+A choice made in the pane holds in every chat on this computer. The pane fits from a narrow column to a full screen; in a terminal it is text only.
+
+![The same room in the light and in the dark look](docs/img/themes.png)
 
 ## From zero to a hundred
 
@@ -184,7 +220,7 @@ To remove it: `/plugin uninstall piksel-ofis`. Its data stays in `~/.claude/plug
 | The pane does not open by itself | It does so only in the desktop app and VS Code. Run `/ofis`; check `otomatikAc`. |
 | `/ofis` is not found | Run `/reload-plugins` or start a new chat. |
 | Nothing moves | Turn motion on in **Settings**; the system's reduced-motion setting also stops it. |
-| The picture is cut off or too small | Use the size buttons in **Settings**. |
+| The picture is cut off or too small | Make the pane wider; the room fits itself to it. |
 | Clicking does nothing | Reactions work in the desktop app only. |
 | Cost is empty or the scan failed | Install Node.js so that `node` runs from a terminal. |
 | An outside agent is missing | Only runs of this chat are shown. |
@@ -211,6 +247,15 @@ It writes only under `~/.claude/plugins/data/piksel-ofis/` (cost cache and small
 
 </details>
 
+## For AI assistants
+
+If someone gave you this link: this repository is a **Claude Code plugin (mod)** named `piksel-ofis`, written in TypeScript and loaded by Claude Code. It is not a standalone app, a website, an npm package or an MCP server.
+
+- **Install:** `/plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office` inside Claude Code 2.1.354 or newer, then `/reload-plugins`.
+- **Use:** `/ofis` opens the pane, `/ofis demo` shows a pretend team, `/ofis demo stop` ends it.
+- **Limits:** read-only view of the chat it runs in. It calls no model and makes no network request. The one thing it can send is the *Tell it to hurry* line, and only when the person presses that button.
+- **More:** [llms.txt](llms.txt) (purpose, files, settings and defaults, limits), [AGENTS.md](AGENTS.md) (working on the code), [UPDATE.md](UPDATE.md) (updating an installed copy).
+
 ## Development
 
 Notes for contributors are in [AGENTS.md](AGENTS.md).
@@ -236,7 +281,7 @@ node --test scripts/maliyet-tara.test.mjs
 
 [MIT](LICENSE) © Yiğit Yıldız
 
-The characters and props are original pixel art made for this project. Claude, Codex, Antigravity, Gemini and the other names are used only as platform and model labels; this project is not affiliated with or endorsed by their owners.
+The pixel art was made for this project. The Claude character is a fan drawing of Clawd, which belongs to Anthropic; the other characters and the props are original. Claude, Codex, Antigravity, Gemini and the other names are used only as platform and model labels; this project is not affiliated with or endorsed by their owners.
 
 ---
 
@@ -251,13 +296,26 @@ The characters and props are original pixel art made for this project. Claude, C
 
 [English](#english) | **Türkçe**
 
+![Ajanlar kapıdan girip masasına oturuyor, biri çıkıyor, biri izin istemek için danışmaya yürüyor](docs/img/office.gif)
+
+<sub>Örnek görüntü. Bu sayfadaki bütün görselleri modun kendi çizim kodu, uydurma bir ekiple çizdi; hiçbiri gerçek bir sohbetin ekran görüntüsü değildir.</sub>
+
 Panele bir kez bakmak üç soruyu yanıtlar: kim ne yapıyor, takılan var mı, seni bekleyen var mı.
 
-```
-/plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office
-```
+## Üç adımda başla
 
-![Ajanlar kapıdan girip masasına oturuyor, biri çıkıyor, biri izin istemek için danışmaya yürüyor](docs/img/office.gif)
+1. **Kur.** Claude Code'da bir sohbet aç, bu satırı mesaj yazdığın yere yapıştır ve Enter'a bas. (PowerShell ya da Terminal komutu değildir.)
+
+   ```
+   /plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office
+   ```
+
+2. **Yükle.** Zaten açık olan sohbette `/reload-plugins` yazıp Enter'a bas. Yeni sohbette buna gerek yoktur.
+3. **Bak.** Masaüstü uygulamasında ve VS Code'da ofis sohbetin yanında kendiliğinden açılır. Başka yerde `/ofis` yaz. Çalışan ajanın yoksa `/ofis demo` odayı uydurma bir ekiple doldurur, token harcamaz.
+
+Claude Code 2.1.354 ya da üstü gerekir. Bir adım yürümezse [Kurulum](#kurulum) ile [sık sorulanlara](#sık-sorulanlar-ve-sorun-giderme) bak.
+
+## Nasıl çalışır
 
 ```mermaid
 flowchart LR
@@ -293,9 +351,9 @@ Pencere, saat, hafta çizelgesi ve yenilenme anları bilgisayarının saat dilim
 
 ![Bütün karakterler sekiz duruşta](docs/img/characters.png)
 
-Tilki: Claude. Penguen: Codex. Yıldız: Gemini ve Antigravity. Balina: DeepSeek. Taş golem: GLM. Baykuş: Qwen. Ay: Kimi. Astronot: Grok. Lama: Llama ve yerel model çalıştırıcıları. Kese kâğıtlı: Diğer, ayrı bir dış platform. **Robot: tanınmayan her model, kendi adıyla.**
+Clawd, turuncu blok yaratık: Claude. Penguen: Codex. Yıldız: Gemini ve Antigravity. Balina: DeepSeek. Taş golem: GLM. Baykuş: Qwen. Ay: Kimi. Astronot: Grok. Lama: Llama ve yerel model çalıştırıcıları. Kese kâğıtlı: Diğer, ayrı bir dış platform. **Robot: tanınmayan her model, kendi adıyla.**
 
-Karakter platforma ya da modelin kendi kimliğine göre seçilir; bilinen bir ailenin yeni sürümü güncelleme istemez. Çizimlerin hepsi özgündür.
+Karakter platforma ya da modelin kendi kimliğine göre seçilir; bilinen bir ailenin yeni sürümü güncelleme istemez. Clawd, Anthropic'in karakteridir ve burada hayran çizimidir; öteki çizimlerin hepsi özgündür.
 
 ## Masalar ne söylüyor
 
@@ -318,23 +376,46 @@ Kendi yardımcısını ya da arka plandaki işini bekleyen ajan çalışıyor sa
 
 Sırasıyla: kod, okuma, arama, sınama, komut, plan, inceleme, web, tasarım, görsel, video, ses, veri, yazı, mesaj, işe alım. İş değişince yeni eşya koliyle gelir.
 
-## Eğlencesine
+## Her düğme ne yapar
 
-- Odadaki birine ya da bir eşyaya **tıkla**, tepki verir. Her karakterin ve eşyanın karşılığı ayrıdır; yeniden tıklayınca iş büyür. *Kırbacı al* dersen tıklama kırbaç olur. İkisi de masaüstü uygulamasında çalışır ve hiçbiri modele gitmez.
-- **Daha hızlı ol de,** Claude'a seslenen tek düğmedir: sohbete *Daha hızlı ilerle: gereksiz adımı atla.* yazar, dakikada en çok bir kez. Mesaj kutusunda taslağın varsa cümle orada bekler. Ücretli hız kipini hiçbir zaman açmaz.
+![Üç tıklama: yazılımcı yanıt veriyor, aynı masada kırbaç şaklıyor, sebil damlıyor](docs/img/play.png)
+
+| Düğme | Gerçekte ne yapar | Claude'a gider mi? |
+|---|---|:-:|
+| **Ofis** / **Sayaçlar** | Oda ile sayılar arasında geçer. | Hayır |
+| Odada bir yere tıklamak | Tıkladığın kişi ya da eşya bir hareket ve sözle karşılık verir. Yeniden tıklayınca iş büyür. | Hayır |
+| **Kırbacı al** / **Kırbacı bırak** | Tıklaman kırbaç olur: kişi irkilir, sonra hızlanır ya da itiraz eder; eşya sarsılır. Odanın çevresindeki ip, kırbacın sende olduğunu gösterir. **Şakadır: hiçbir ajan gerçekte hızlanmaz.** | Hayır |
+| **Daha hızlı ol de** | Sohbete senin adına tek cümle yazar: *Daha hızlı ilerle: gereksiz adımı atla.* Dakikada en çok bir kez ve yalnız çalışan bir iş varken. Mesaj kutusunda taslağın varsa cümle orada bekler. Ücretli hız kipini hiçbir zaman açmaz. | **Evet** |
+| Listedeki bir ad | O Claude ajanının konuşmasını açar. | Hayır |
+| Sana gelen çağrıdaki **Aç** | Seni bekleyen ajanı açar. | Hayır |
+| **Ayarlar** | Hareketi, dili ve bulduğun sürprizlerin sayısını gösterir. | Hayır |
+| Sayaçlar'daki **Yenile** | Bağlamı ya da maliyeti yeniden sayar. | Hayır |
+| **Gösteriyi bitir** | Uydurma ekibi eve yollar. | Hayır |
+
+Odaya tıklamak ve kırbaç yalnız masaüstü uygulamasında çalışır.
+
 - **Oda işi izler.** Kırmızı testin yeşile dönmesi, biten plan, çıkan sürüm, yenilenen hak: her birinin kısa bir anı vardır. Biri seni beklerken kutlama yapılmaz.
 - **Sürprizler.** Odada küçük şeyler saklıdır. **Ayarlar** kaçını bulduğunu gösterir, ne olduklarını söylemez.
 
 ### Token harcamadan dolu hâlini gör
 
-`/ofis demo` odayı üç dakikalığına uydurma bir ekiple doldurur; `/ofis demo 40` kişi sayısını seçer (0-150), `/ofis demo dur` bitirir. Model çağırmaz, sayaçlara dokunmaz; gerçek bir ajan başlayınca, biri seni bekleyince ya da limit uyarısı çıkınca hemen çekilir. Panel bu süre boyunca bunun gösteri olduğunu yazar.
+`/ofis demo` odayı üç dakikalığına uydurma bir ekiple doldurur; `/ofis demo 40` kişi sayısını seçer (1-150), `/ofis demo dur` bitirir. Model çağırmaz, sayaçlara dokunmaz; gerçek bir ajan başlayınca, biri seni bekleyince ya da limit uyarısı çıkınca hemen çekilir. Panel bu süre boyunca bunun gösteri olduğunu yazar.
 
 ## Sekmeler, ayarlar ve diller
 
 - **Ofis:** oda ve liste. Listede bir Claude ajanına tıklayınca konuşması açılır.
 - **Sayaçlar:** bağlamın dökümü, kalan hak ve tahmini, API liste fiyatıyla maliyet.
 
-**Ayarlar** açılınca: hareket açık ya da kapalı, dil (Türkçe, İngilizce, Almanca, İspanyolca, Fransızca; sen seçene kadar uygulamanın dili) ve resim boyutu (%70 ile %130 arası). Seçimin bu bilgisayardaki bütün sohbetlerde geçerlidir. Masaüstü uygulamasında açık ya da koyu görünüm uygulamayı izler. Panel dar sütundan tam ekrana kadar uyum sağlar; terminalde yalnız metindir.
+| Ayar | Yeri | Değerler | Varsayılan |
+|---|---|---|---|
+| Hareket | Paneldeki **Ayarlar** | açık, kapalı | açık |
+| Dil | Paneldeki **Ayarlar** | Türkçe, İngilizce, Almanca, İspanyolca, Fransızca | uygulamanın dili |
+| Kendiliğinden açılma (`otomatikAc`) | `/plugin` içinde, modun ayarları | açık, kapalı | açık; yalnız masaüstü uygulaması ve VS Code |
+| Açık ya da koyu görünüm | ayarı yoktur | uygulamayı izler | |
+
+Panelde yaptığın seçim bu bilgisayardaki bütün sohbetlerde geçerlidir. Panel dar sütundan tam ekrana kadar uyum sağlar; terminalde yalnız metindir.
+
+![Aynı oda açık ve koyu görünümde](docs/img/themes.png)
 
 ## Sıfırdan yüze
 
@@ -409,7 +490,7 @@ Kaldırmak için `/plugin uninstall piksel-ofis`. Verisi `~/.claude/plugins/data
 | Panel kendiliğinden açılmıyor | Yalnız masaüstü uygulamasında ve VS Code'da açılır. `/ofis` yaz; `otomatikAc` ayarına bak. |
 | `/ofis` bulunamıyor | `/reload-plugins` çalıştır ya da yeni sohbet aç. |
 | Hiçbir şey oynamıyor | **Ayarlar**'da hareketi aç; sistemin hareket azaltma ayarı da durdurur. |
-| Resim kesik ya da küçük | **Ayarlar**'daki boyut düğmelerini kullan. |
+| Resim kesik ya da küçük | Paneli genişlet; oda kendini ona uydurur. |
 | Tıklayınca bir şey olmuyor | Tepkiler yalnız masaüstü uygulamasında çalışır. |
 | Maliyet boş ya da tarama çalışmadı | Terminalde `node` çalışacak biçimde Node.js kur. |
 | Bir dış ajan görünmüyor | Yalnız bu sohbetin işleri gösterilir. |
@@ -436,6 +517,15 @@ Yalnız `~/.claude/plugins/data/piksel-ofis/` altına yazar (maliyet önbelleği
 
 </details>
 
+## Yapay zekâ asistanları için
+
+Biri sana bu bağlantıyı verdiyse: bu depo `piksel-ofis` adlı bir **Claude Code eklentisidir (modudur)**; TypeScript ile yazılmıştır ve Claude Code tarafından yüklenir. Ayrı bir uygulama, web sitesi, npm paketi ya da MCP sunucusu değildir.
+
+- **Kurulum:** Claude Code 2.1.354 ya da üstünde `/plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office`, ardından `/reload-plugins`.
+- **Kullanım:** `/ofis` paneli açar, `/ofis demo` uydurma bir ekip gösterir, `/ofis demo dur` bitirir.
+- **Sınırlar:** çalıştığı sohbeti yalnız okur ve gösterir. Model çağırmaz, ağ isteği yapmaz. Gönderebildiği tek şey *Daha hızlı ol de* cümlesidir; onu da yalnız kişi düğmeye basınca yollar.
+- **Devamı:** [llms.txt](llms.txt) (amaç, dosyalar, ayarlar ve varsayılanlar, sınırlar), [AGENTS.md](AGENTS.md) (kod üzerinde çalışmak), [UPDATE.md](UPDATE.md) (kurulu kopyayı güncellemek).
+
 ## Geliştirme
 
 Katkı notları [AGENTS.md](AGENTS.md) dosyasında.
@@ -461,4 +551,4 @@ node --test scripts/maliyet-tara.test.mjs
 
 [MIT](LICENSE) © Yiğit Yıldız
 
-Karakterler ve eşyalar bu proje için çizilmiş özgün piksel sanatıdır. Claude, Codex, Antigravity, Gemini ve öteki adlar yalnız platform ve model etiketi olarak geçer; bu projenin sahipleriyle bağı ya da onayı yoktur.
+Piksel çizimler bu proje için yapıldı. Claude karakteri, Anthropic'e ait Clawd'ın hayran çizimidir; öteki karakterler ve eşyalar özgündür. Claude, Codex, Antigravity, Gemini ve öteki adlar yalnız platform ve model etiketi olarak geçer; bu projenin sahipleriyle bağı ya da onayı yoktur.

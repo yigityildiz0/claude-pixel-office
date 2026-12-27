@@ -79,6 +79,11 @@ export const KIRBAC_SOZU: Readonly<Record<Ruh, readonly Soz[]>> = {
   bitti: [{ h: 'omuz', s: ['Ama ben bitirdim!', 'But I’m done!', 'Ich bin doch fertig!', '¡Si ya terminé!', 'Mais j’ai fini !'], k: ['Bitti ya!', 'I’m done!', 'Fertig!', '¡Ya está!', 'Fini !'] }, { h: 'irkil', s: ['Mesaim bitti, insaf!', 'I’m off the clock!', 'Ich hab Feierabend!', '¡Ya salí del curro!', 'J’ai fini ma journée !'], k: ['İnsaf!', 'Mercy!', 'Gnade!', '¡Piedad!', 'Pitié !'] }],
   patron: [
     { h: 'hizli', s: ['Patrona da mı? Peki, peki!', 'Even the boss? Fine!', 'Auch der Chef? Na gut!', '¿Hasta al jefe? ¡Vale!', 'Même le chef ? Bon !'], k: ['Peki!', 'Fine!', 'Na gut!', '¡Vale!', 'Bon !'] },
+    { h: 'omuz', s: ['Kırbaç benim fikrimdi!', 'The whip was my idea!', 'Die Peitsche war meine Idee!', '¡El látigo fue idea mía!', 'Le fouet, c’était mon idée !'], k: ['Fikrimdi!', 'My idea!', 'Meine Idee!', '¡Idea mía!', 'Mon idée !'] },
+    { h: 'asker', s: ['Emredersin, büyük patron!', 'Yes, big boss!', 'Jawohl, Oberchef!', '¡A la orden, jefazo!', 'À vos ordres, grand chef !'], k: ['Emret!', 'Yes, boss!', 'Jawohl!', '¡A la orden!', 'Oui, chef !'] },
+    { h: 'utan', s: ['Ekibin önünde yapma ya!', 'Not in front of the team!', 'Nicht vor dem Team!', '¡Delante del equipo no!', 'Pas devant l’équipe !'], k: ['Yapma ya!', 'Not here!', 'Nicht hier!', '¡Aquí no!', 'Pas ici !'] },
+    { h: 'sasir', s: ['Tacım titredi!', 'My crown wobbled!', 'Meine Krone hat gewackelt!', '¡Me tembló la corona!', 'Ma couronne a tremblé !'], k: ['Tacım!', 'My crown!', 'Meine Krone!', '¡Mi corona!', 'Ma couronne !'] },
+    { h: 'gul', s: ['Gıdıklandım!', 'That tickles!', 'Das kitzelt!', '¡Qué cosquillas!', 'Ça chatouille !'], k: ['Hi hi!', 'Tee-hee!', 'Hihi!', '¡Ji, ji!', 'Hi hi !'] },
     { h: 'hizli', s: ['Dağıtıyorum, dağıtıyorum!', 'Delegating, delegating!', 'Ich verteile ja schon!', '¡Ya reparto, ya reparto!', 'Je délègue, je délègue !'], k: ['Hemen!', 'Now!', 'Sofort!', '¡Ya!', 'Oui, oui !'] },
   ],
 }
@@ -103,6 +108,32 @@ export const OZEL_SOZ: Readonly<Record<OzelAn, Bes>> = {
   kedi: ['Asıl patron benim.', 'I’m the real boss.', 'Der Boss bin ich.', 'Aquí mando yo.', 'Le chef, c’est moi.'],
 }
 export const HAVALI: Bes = ['Havalı, değil mi?', 'Cool, right?', 'Cool, oder?', 'Mola, ¿eh?', 'Classe, non ?']
+
+/** Kırbaç eşyada şaklayınca: önce eşyanın kendi sözü, sonra hepsinin ortak sözleri. */
+export const ESYA_KIRBAC: Readonly<Record<string, Bes>> = {
+  mutfak: ['Kahve köpürdü!', 'Extra foam!', 'Extra Schaum!', '¡Más espuma!', 'Ça mousse !'],
+  toplanti: ['Toplantı bitti!', 'Meeting over!', 'Meeting vorbei!', '¡Reunión terminada!', 'Réunion finie !'],
+  arsiv: ['Tozum uçtu!', 'There goes the dust!', 'Weg ist der Staub!', '¡Adiós, polvo!', 'Adieu, la poussière !'],
+  bahce: ['Yaprağım titredi!', 'My leaves shook!', 'Meine Blätter zittern!', '¡Me tiemblan las hojas!', 'Mes feuilles tremblent !'],
+  sunucu: ['Bip! Hızlandım say.', 'Beep! Faster, I swear.', 'Piep! Schon schneller.', '¡Bip! Ya voy más rápido.', 'Bip ! Plus vite, promis.'],
+  oyun: ['Çift puan!', 'Double points!', 'Doppelte Punkte!', '¡Puntos dobles!', 'Points doublés !'],
+  kapi: ['Kapıyı çalsan yeterdi!', 'You could just knock!', 'Klopfen hätte gereicht!', '¡Bastaba con llamar!', 'Il suffisait de frapper !'],
+  bekleyen: ['Sıradaki, koşarak!', 'Next one, on the double!', 'Der Nächste, im Laufschritt!', '¡El siguiente, corriendo!', 'Au suivant, en courant !'],
+  yolda: ['Koşuyorum zaten!', 'I’m already running!', 'Ich renne ja schon!', '¡Ya voy corriendo!', 'Je cours déjà !'],
+  depo: ['Hak böyle artmaz!', 'That won’t add allowance!', 'So wächst das Limit nicht!', '¡Así no sube el cupo!', 'Le quota n’augmente pas !'],
+  su: ['Köpüklü su oldu!', 'Sparkling water now!', 'Jetzt mit Kohlensäure!', '¡Ahora con gas!', 'De l’eau pétillante !'],
+  pencere: ['Kuşlar kaçtı!', 'The birds flew off!', 'Die Vögel sind weg!', '¡Se fueron los pájaros!', 'Les oiseaux ont fui !'],
+  saat: ['Zaman hızlanmaz!', 'Time won’t speed up!', 'Die Zeit eilt nicht!', '¡El tiempo no corre más!', 'Le temps ne presse pas !'],
+  takvim: ['Hafta yine yedi gün!', 'Still seven days a week!', 'Bleibt bei sieben Tagen!', '¡Siguen siendo siete días!', 'Toujours sept jours !'],
+  tahta: ['Kalemim düştü!', 'Dropped my marker!', 'Mein Stift fiel runter!', '¡Se me cayó el rotulador!', 'Mon feutre est tombé !'],
+  akvaryum: ['Balıklar alkışlıyor!', 'The fish are clapping!', 'Die Fische klatschen!', '¡Los peces aplauden!', 'Les poissons applaudissent !'],
+  koltuk: ['Yaylarım zıpladı!', 'My springs jumped!', 'Meine Federn hüpfen!', '¡Saltaron mis muelles!', 'Mes ressorts ont sauté !'],
+  kedi: ['Miyav! Oyuncak mı o?', 'Meow! Is that a toy?', 'Miau! Ein Spielzeug?', '¡Miau! ¿Es un juguete?', 'Miaou ! Un jouet ?'],
+}
+export const ESYA_ORTAK: readonly Bes[] = [
+  ['Şak! Toz kalktı.', 'Crack! Dust everywhere.', 'Zack! Alles staubt.', '¡Zas! Qué polvareda.', 'Clac ! Quelle poussière.'],
+  ['Ben sadece eşyayım!', 'I’m only furniture!', 'Ich bin nur ein Möbel!', '¡Solo soy un mueble!', 'Je ne suis qu’un meuble !'],
+]
 
 /** Eşyaya dokununca: ortak odalar, dam, kapı, asansör, depolar, kamyon; her birinin iki sözü var. */
 export const ESYA_SOZU = {

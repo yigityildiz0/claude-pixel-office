@@ -54,6 +54,43 @@ test('chats taking turns: each keeps its whole life, and none is read whole agai
   assert.equal(outOf(a3.bugun), 7 + 5 + 3)
 })
 
+test('chats that count the week from different moments take turns: nothing is read twice, each figure is its own', () => {
+  const w = world('pencere')
+  writeFileSync(join(w.root, 'p', 'eski.jsonl'), line('e-1', DAY - 7 * 86_400_000, 20))
+  const from = (session, days) => {
+    const a = argv(w, session)
+    a[a.indexOf('--week') + 1] = String(DAY - days * 86_400_000)
+    const r = spawnSync(process.execPath, a, { encoding: 'utf8' })
+    assert.equal(r.status, 0, r.stderr)
+
+    return JSON.parse(r.stdout)
+  }
+  assert.equal(outOf(from('sohbetA', 9).hafta), 7 + 5 + 20)
+  assert.equal(outOf(from('sohbetB', 6).hafta), 7 + 5)
+  for (let i = 0; i < 2; i++) {
+    const wide = from('sohbetA', 9)
+    assert.equal(outOf(wide.hafta), 7 + 5 + 20)
+    assert.equal(wide.bytes, 0)
+    assert.equal(from('sohbetB', 6).bytes, 0)
+  }
+})
+
+test('a window that moves back reads what it had skipped and keeps what it knew; every kept chat has its total', () => {
+  const w = world('geriye')
+  run(w, 'sohbetA')
+  const before = JSON.parse(readFileSync(w.cache, 'utf8'))
+  // a chat whose log is gone since: its messages stay counted
+  before.msgs.kayip = { t: DAY + 1, m: 'claude-opus-5-5', i: 0, o: 50, w5: 0, w1: 0, r: 0, s: 'giden' }
+  writeFileSync(w.cache, JSON.stringify(before))
+  writeFileSync(join(w.root, 'p', 'eski.jsonl'), line('e-1', DAY - 20 * 86_400_000, 20))
+  const a = argv(w, 'sohbetB')
+  a[a.indexOf('--month') + 1] = String(DAY - 30 * 86_400_000)
+  const r = JSON.parse(spawnSync(process.execPath, a, { encoding: 'utf8' }).stdout)
+  assert.equal(outOf(r.ay), 7 + 5 + 20 + 50)
+  assert.equal(outOf(r.sohbetler.sohbetA), 107)
+  assert.equal(outOf(r.sohbetler.sohbetB), 5)
+})
+
 test('a branched chat copies the first one\'s lines: their cost stays with the first chat, and is counted once', () => {
   const w = world('catal')
   assert.equal(outOf(run(w, 'sohbetA').sohbet), 107)

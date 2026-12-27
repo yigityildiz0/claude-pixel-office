@@ -19,7 +19,7 @@ const usage = { ctxPct: 30, limits: [{ kind: 'seven_day', pct: 40, resetsAt: new
 
 /** Belli boydaki panelde gösteri ekibiyle dolu oda. */
 function oda(sutun: number, satir: number, n: number, motion = true) {
-  const o = olcuOf(sutun, satir, 1)
+  const o = olcuOf(sutun, satir)
   const now = N + 40_000
   const g = { n, bas: N }
   const i = { workers: gosteriEkibi(g, boss, now), usage, turn: gosteriTuru(g, now), now, motion, width: o.sahneEn, fill: o.sahneBoy }

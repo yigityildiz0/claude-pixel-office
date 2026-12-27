@@ -10,13 +10,11 @@ export type KisiHareketi = { diz: readonly Poz[]; ms: number; css?: 'yan' | 'hop
 export type KadroSozu = { h: HareketAdi; s: readonly [string, string, string, string, string]; k: readonly [string, string, string, string, string] }
 export type KadroOzeli = { soz: Pick<Readonly<Record<TurAdi, KadroSozu>>, 'claude' | 'codex' | 'harici' | 'diger'>; hareket: Pick<Readonly<Record<TurAdi, KisiHareketi>>, 'claude' | 'codex' | 'harici' | 'diger'> }
 export const TUVAL = 36
-/** Ayak tabanının satırı ve figürün orta sütunu. */
-export const TABAN = 35
-export const ORTA = 18
 
-export const POZLAR = ['dur', 'kirp', 'on1', 'on2', 'yan1', 'yan2', 'arka1', 'arka2', 'yaz1', 'yaz2', 'oku', 'dusun', 'el1', 'el2', 'sevin', 'takil', 'uyu', 'kahve'] as const
+export const POZLAR = ['dur', 'kirp', 'on1', 'on2', 'yan1', 'yan2', 'arka1', 'arka2', 'yaz1', 'yaz2', 'oku', 'dusun', 'el1', 'el2', 'sevin', 'takil', 'uyu', 'kahve', 'irkil'] as const
 export type Poz = (typeof POZLAR)[number]
-export type Ifade = 'normal' | 'kapali' | 'mutlu' | 'carpi' | 'asagi' | 'yukari' | 'yok'
+/** `carpi` yalnız takılanındır; `kis` gözünü sıkar (kırbaç), `bekler` kocaman gözle bakar. */
+export type Ifade = 'normal' | 'kapali' | 'mutlu' | 'carpi' | 'asagi' | 'yukari' | 'kis' | 'bekler' | 'yok'
 export type Maskot = {
   ad: string
   /** Şapkanın oturacağı satır. */
@@ -201,13 +199,17 @@ export const iskelet = (k: Kafa) => (p: Poz): Izgara => {
       break
     case 'el1':
     case 'el2':
-      ayak(0, 0); L(19, 20, KOL, true); govde(0, 0); kafa(0, 0, 'normal'); L(p === 'el1' ? 0 : -1, p === 'el1' ? 15 : 14, KOL_YUKARI)
+      ayak(0, 0); L(19, 20, KOL, true); govde(0, 0); kafa(0, 0, 'bekler'); L(p === 'el1' ? 0 : -1, p === 'el1' ? 15 : 14, KOL_YUKARI)
       break
     case 'sevin':
       L(6, 23, BACAK_KISA); L(15, 23, BACAK_KISA); govde(0, -3); kafa(0, -3, 'mutlu'); L(0, 11, KOL_YUKARI); L(19, 11, KOL_YUKARI, true)
       break
     case 'takil':
       ayak(0, 0); govde(0, 0); kafa(0, 0, 'carpi'); L(2, 13, KOL_BASTA); L(19, 13, KOL_BASTA, true)
+      break
+    case 'irkil':
+      // omuzlar kalkar, gözler sıkılır; çarpı göz yoktur
+      ayak(0, 0); L(2, 18, KOL_ACIK); L(18, 18, KOL_ACIK, true); govde(0, 0); kafa(0, 1, 'kis')
       break
     case 'uyu':
       L(4, 26, satirlar(`
@@ -229,16 +231,30 @@ export const iskelet = (k: Kafa) => (p: Poz): Izgara => {
 }
 
 /** Koyu, parlak noktalı sevimli gözler; yıldız, gezegen ve robot aynı gözü kullanır. */
-export const goz = (g: Izgara, x: number, y: number, a: number, b: number, i: Ifade, c = 'e'): void => {
+export const goz = (g: Izgara, x: number, y: number, a: number, b: number, i: Ifade, c = 'e', parla = 'W'): void => {
   for (const q of [a, b]) {
-    if (i === 'normal' || i === 'yukari') {
+    if (i === 'normal' || i === 'yukari' || i === 'bekler') {
       const dy = i === 'yukari' ? -1 : 0
-      bas(g, x + q, y + dy, ['.e.', 'eee', 'eee', 'eee', '.e.'], { harf: { e: c } })
-      nokta(g, x + q + 1, y + dy + 1, 'W')
-    } else if (i === 'asagi') { bas(g, x + q, y + 2, ['eee', 'eee', '.e.'], { harf: { e: c } }) } else if (i === 'kapali') bas(g, x + q - 1, y + 3, ['e...e', '.eee.'], { harf: { e: c } })
+      bas(g, x + q, y + dy, i === 'bekler' ? ['eee', 'eee', 'eee', 'eee', 'eee'] : ['.e.', 'eee', 'eee', 'eee', '.e.'], { harf: { e: c } })
+      nokta(g, x + q + 1, y + dy + 1, parla)
+    } else if (i === 'asagi') { bas(g, x + q, y + 2, ['eee', 'eee', '.e.'], { harf: { e: c } }); nokta(g, x + q + 1, y + 2, parla) } else if (i === 'kis') bas(g, x + q - (q === a ? 0 : 1), y + 1, q === a ? ['ee..', '..ee', 'ee..'] : ['..ee', 'ee..', '..ee'], { harf: { e: c } })
+    else if (i === 'kapali') bas(g, x + q - 1, y + 3, ['e...e', '.eee.'], { harf: { e: c } })
     else if (i === 'mutlu') bas(g, x + q - 1, y + 1, ['.eee.', 'ee.ee', 'e...e'], { harf: { e: c } })
     else if (i === 'carpi') bas(g, x + q - 1, y, ['e...e', '.e.e.', '..e..', '.e.e.', 'e...e'], { harf: { e: c } })
   }
+}
+
+/** Dört sütunluk ağız: hâli gözle birlikte söyler. Çalışırken küçük bir gülümseme, düşünürken yana kayar, sevinince açılır, takılınca dalgalanır. */
+export const agiz = (g: Izgara, x: number, y: number, i: Ifade, c = 'e'): void => {
+  const [dx, dy, s] = i === 'normal' ? [0, 0, ['e..e', '.ee.']] as const
+    : i === 'bekler' ? [0, 0, ['eeee', '.ee.']] as const
+      : i === 'mutlu' ? [0, 0, ['eeee', 'erre', '.ee.']] as const
+        : i === 'carpi' ? [-1, 1, ['.e..e.', 'e.ee.e']] as const
+          : i === 'kis' ? [0, 0, ['.ee.', 'erre', '.ee.']] as const
+            : i === 'asagi' ? [0, 1, ['e..e', '.ee.']] as const
+              : i === 'yukari' ? [2, 1, ['ee']] as const
+                : i === 'kapali' ? [1, 1, ['ee']] as const : [0, 0, []] as const
+  bas(g, x + dx, y + dy, s, { harf: { e: c } })
 }
 
 // ---------------------------------------------------------------- yıldız (Gemini / Antigravity)
@@ -283,9 +299,7 @@ export const YILDIZ_MASKOT: Maskot = {
     yuz: (g, x, y, i) => {
       goz(g, x, y + 7, 7, 16, i)
       nokta(g, x + 5, y + 12, 'p'); nokta(g, x + 6, y + 12, 'p'); nokta(g, x + 19, y + 12, 'p'); nokta(g, x + 20, y + 12, 'p')
-      if (i === 'normal' || i === 'mutlu') bas(g, x + 11, y + 12, ['e..e', '.ee.'])
-      else if (i === 'carpi') bas(g, x + 11, y + 13, ['.ee.', 'e..e'])
-      else if (i === 'yukari' || i === 'asagi') bas(g, x + 12, y + 13, ['ee'])
+      agiz(g, x + 11, y + 12, i)
     },
     amblem: (g, x, y) => bas(g, x + 2, y, ['..W.', '.WWW', '..W.']),
     // mor → pembe → mavi: renk çapraz bantlarla akar
@@ -351,9 +365,7 @@ export const GEZEGEN_MASKOT: Maskot = {
     yuz: (g, x, y, i) => {
       goz(g, x, y + 4, 7, 16, i)
       nokta(g, x + 5, y + 9, 'p'); nokta(g, x + 6, y + 9, 'p'); nokta(g, x + 19, y + 9, 'p'); nokta(g, x + 20, y + 9, 'p')
-      if (i === 'normal' || i === 'mutlu') bas(g, x + 11, y + 8, ['e..e', '.ee.'])
-      else if (i === 'carpi') bas(g, x + 11, y + 9, ['.ee.', 'e..e'])
-      else if (i !== 'kapali') bas(g, x + 12, y + 9, ['ee'])
+      agiz(g, x + 11, y + 8, i)
     },
     amblem: (g, x, y) => bas(g, x + 2, y, ['.o..', 'ooo.', '.o..']),
   }),
@@ -382,13 +394,13 @@ const ROBOT = satirlar(`
 export const ROBOT_MASKOT: Maskot = {
   ad: 'Diğer',
   tepe: 10,
-  renk: { ...ESYA, '#': '#262B38', l: '#C6D0DA', b: '#9AA8B6', d: '#6C7B8C', e: '#262B38', g: '#7BD88F', W: '#EDF3F2' },
+  renk: { ...ESYA, '#': '#262B38', l: '#C6D0DA', b: '#9AA8B6', d: '#6C7B8C', e: '#262B38', p: '#FFB3AE', g: '#7BD88F', W: '#EDF3F2' },
   ciz: iskelet({
     kafa: (g, x, y) => bas(g, x + 1, y + 2, ROBOT),
     yuz: (g, x, y, i) => {
       goz(g, x, y + 10, 7, 16, i)
-      if (i === 'normal' || i === 'mutlu') bas(g, x + 11, y + 15, ['eeee'])
-      else if (i === 'carpi') bas(g, x + 11, y + 15, ['e.e.'])
+      kutu(g, x + 4, y + 15, 2, 1, 'p'); kutu(g, x + 19, y + 15, 2, 1, 'p')
+      agiz(g, x + 11, y + 14, i)
     },
     amblem: (g, x, y) => bas(g, x + 1, y, ['ggg']),
     son: g => {

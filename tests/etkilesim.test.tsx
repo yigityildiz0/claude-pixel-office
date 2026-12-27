@@ -148,11 +148,20 @@ test('E1 + E2: tıklanan kişi karşılık verir, kırbaç alınır ve bırakıl
   expect(await resim()).toBe(once)
   await clock.advance(TEPKI_MS.soz + 100)
   expect(String((await yamasi())?.label)).toBe(bosAd)
-  // kırbaç: alınca hedef yalnız kişilerdir
+  // kırbaç: alınca da dokunulan her yer karşılık verir; elde olduğu odadan ve düğmeden bellidir
+  const yerler = async () => (await dugmeler(ui as never)).filter(k => k.startsWith('dokun-')).sort()
+  const elsiz = await yerler()
+  const kareler = async () => (await ui.findAll({ type: 'Svg' } as never)).filter(q => /Kırbaç elinde/.test(String(q.props.alt))).length
+  expect(await kareler()).toBe(0)
   await ui.press({ key: 'kirbac' } as never)
-  expect((await dugmeler(ui as never)).some(k => k.startsWith('dokun-esya'))).toBe(false)
+  expect(await yerler()).toEqual(elsiz)
+  expect(await kareler()).toBe(1)
+  const esya = elsiz.find(k => k.startsWith('dokun-esya'))!
+  await ui.press({ key: esya } as never)
+  expect(String((await ui.find({ type: 'Button', key: esya } as never))?.props.label)).not.toMatch(/^Kırbaçla: /)
+  await clock.advance(TEPKI_MS.kirbac + 100)
   await ui.press({ key: kisi } as never)
-  expect(String((await yamasi())?.label)).toMatch(/Peki|Dağıtıyorum/)
+  expect(String((await yamasi())?.label)).toMatch(/^Patron: .+/)
   await clock.advance(TEPKI_MS.kirbac + 100)
   await ui.press({ key: 'kirbac' } as never)
   expect((await dugmeler(ui as never)).some(k => k.startsWith('dokun-esya'))).toBe(true)
@@ -231,7 +240,9 @@ test('F + E4: her olay odada görünür; hareket kapalıyken çizilmez, bilgi du
       expect([e.ad, acik !== sade]).toEqual([e.ad, true])
       const kapali = hudSvg({ ...o, motion: false }).svg
       expect(kapali).not.toMatch(/animation:/)
-      expect(yazi(kapali)).toEqual(yazi(acik))
+      // duvar saatinin dakikaları resmin içinde ilerler: durgun resimde yalnız ilki yazılıdır
+      const saatsiz = (l: string[]) => l.filter(y => !/^[0-9][0-9]:[0-9][0-9]$/.test(y))
+      expect(saatsiz(yazi(kapali))).toEqual(saatsiz(yazi(acik)))
     }
   }
   expect([...kalan]).toEqual([])

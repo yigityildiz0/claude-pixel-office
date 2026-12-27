@@ -2,7 +2,7 @@
 // Gövde ortak iskeletten gelir; burada yalnız kafa, renk ve karaktere özgü tek bir küçük hareket durur.
 import { bas, cizgi, iz, kutu, nokta, oku, satirlar } from './piksel'
 import type { Izgara } from './piksel'
-import { ESYA, goz, iskelet } from './maskot-ortak'
+import { ESYA, agiz, goz, iskelet } from './maskot-ortak'
 import type { Ifade, Kafa, KisiHareketi, Maskot, Poz } from './maskot-ortak'
 
 /**
@@ -84,7 +84,7 @@ export const BALINA_MASKOT: Maskot = {
       koy(g, x, y + 4, BALINA)
       if (!arka) icine(g, x, y + 13, KARIN)
     },
-    yuz: (g, x, y, i) => { goz(g, x - yandaGeri(p, 1), y + 7, 5, 18, i); yanak(g, x - yandaGeri(p, 2), y + 13, 3, 21) },
+    yuz: (g, x, y, i) => { goz(g, x - yandaGeri(p, 1), y + 7, 5, 18, i); yanak(g, x - yandaGeri(p, 2), y + 13, 3, 21); if (i === 'kis' || i === 'mutlu' || i === 'bekler') bas(g, x + 11, y + 12, i === 'mutlu' ? ['e..e', '.ee.'] : ['.ee.', '.ee.']) },
     amblem: (g, x, y) => bas(g, x, y, ['ffffff', 'gfgfgf', '.ffff.']),
   })),
 }
@@ -165,8 +165,9 @@ export const GOLEM_MASKOT: Maskot = {
       const u = x - yandaGeri(p, 1)
       goz(g, u, y + 8, 7, 16, i, 'Z')
       yanak(g, u, y + 14, 5, 19)
-      if (i === 'carpi') bas(g, u + 10, y + 15, ['.eeee.', 'e....e'])
-      else if (i !== 'kapali') bas(g, u + 10, y + 15, i === 'normal' || i === 'mutlu' ? ['e....e', '.eeee.'] : ['.eeee.'])
+      if (i === 'kis') bas(g, u + 11, y + 14, ['.ee.', 'e..e', '.ee.'])
+      else if (i === 'carpi') bas(g, u + 10, y + 15, ['.eeee.', 'e....e'])
+      else if (i !== 'kapali') bas(g, u + 10, y + 15, i === 'normal' || i === 'mutlu' || i === 'bekler' || i === 'asagi' ? ['e....e', '.eeee.'] : ['.eeee.'])
     },
     amblem: (g, x, y) => bas(g, x, y, ['..s...', '.ss...', '.s..s.', '....ss']),
   })),
@@ -205,17 +206,19 @@ ffffffffffffffffffffff
 .ggfffffffffffffffggg.
 ...ggggg......ggggg...`)
 const baykusGoz = (g: Izgara, x: number, y: number, i: Ifade) => {
-  if (i === 'normal' || i === 'yukari' || i === 'asagi') for (const q of [5, 15]) {
+  if (i === 'normal' || i === 'yukari' || i === 'asagi' || i === 'bekler') for (const q of [5, 15]) {
     const dy = i === 'asagi' ? 1 : i === 'yukari' ? -1 : 0
     bas(g, x + q, y + 5, ['.yyyy.', 'yyyyyy', 'yyyyyy', 'yyyyyy', 'YyyyyY', '.YYYY.'])
     bas(g, x + q + 1, y + 6 + dy, ['.ee.', 'eeee', 'eeee', '.ee.']); nokta(g, x + q + 2, y + 6 + dy, 'W'); nokta(g, x + q + 2, y + 7 + dy, 'W')
   } else goz(g, x, y + 5, 6, 17, i)
-  bas(g, x + 11, y + 10, ['.oo.', 'oooo', 'OooO', '.OO.'])
+  // açılan gaga: sevinç ve ürküntü
+  bas(g, x + 11, y + 10, i === 'mutlu' || i === 'kis' ? ['.oo.', 'oooo', 'OrrO', '.OO.'] : ['.oo.', 'oooo', 'OooO', '.OO.'])
+  yanak(g, x, y + 12, 3, 21)
 }
 export const BAYKUS_MASKOT: Maskot = {
   ad: 'Qwen',
   tepe: 6,
-  renk: { ...ESYA, '#': '#2B0F3A', l: '#C77FDC', b: '#93449F', d: '#642878', e: '#2B0F3A', f: '#FBEBD6', g: '#DDBFC9', o: '#FFB13D', O: '#DB7B1F' },
+  renk: { ...ESYA, '#': '#2B0F3A', l: '#C77FDC', b: '#93449F', d: '#642878', e: '#2B0F3A', f: '#FBEBD6', g: '#DDBFC9', o: '#FFB13D', O: '#DB7B1F', p: '#FF9FAE' },
   ciz: pozlu(p => {
     const kafa = (g: Izgara, x: number, y: number, arka: boolean, yan: number) => {
       koy(g, x, y, BAYKUS)
@@ -270,9 +273,7 @@ export const AY_MASKOT: Maskot = {
       const u = x - yandaGeri(p, 2)
       goz(g, u, y + 7, 4, 13, i)
       yanak(g, u, y + 12, 2, 16)
-      if (i === 'normal' || i === 'mutlu') bas(g, u + 8, y + 12, ['e..e', '.ee.'])
-      else if (i === 'carpi') bas(g, u + 8, y + 13, ['.ee.', 'e..e'])
-      else if (i !== 'kapali') bas(g, u + 9, y + 13, ['ee'])
+      agiz(g, u + 8, y + 12, i)
     },
     amblem: (g, x, y) => bas(g, x + 1, y, ['.AA.', 'AA..', 'AA..', '.AA.']),
   })),
@@ -300,7 +301,7 @@ ayya
 export const ASTRONOT_MASKOT: Maskot = {
   ad: 'Grok',
   tepe: 7,
-  renk: { ...ESYA, '#': '#14161D', l: '#FFFFFF', b: '#E3E6EE', d: '#A3A9B8', e: '#FFFFFF', v: '#22252F', V: '#4A5063', s: '#8D94A8', p: '#22252F', a: '#FF8A3D' },
+  renk: { ...ESYA, '#': '#14161D', l: '#FFFFFF', b: '#E3E6EE', d: '#A3A9B8', e: '#FFFFFF', v: '#22252F', V: '#4A5063', s: '#8D94A8', p: '#C76A7E', a: '#FF8A3D' },
   ciz: pozlu(p => ({
     kafa: (g, x, y, arka, yan) => {
       // özel hareket: sevinince sırt roketi ateşlenir
@@ -315,9 +316,9 @@ export const ASTRONOT_MASKOT: Maskot = {
     },
     yuz: (g, x, y, i) => {
       const u = x - yandaGeri(p, 1)
-      goz(g, u, y + 8, 7, 16, i)
-      if (i === 'normal' || i === 'mutlu') bas(g, u + 11, y + 12, ['e..e', '.ee.'])
-      else if (i === 'carpi') bas(g, u + 11, y + 12, ['.ee.', 'e..e'])
+      goz(g, u, y + 8, 7, 16, i, 'e', 'v')
+      yanak(g, u, y + 13, 5, 19)
+      agiz(g, u + 11, y + 12, i)
     },
     amblem: (g, x, y) => bas(g, x, y, ['..#...', '#####.', '.###..', '.#.#..']),
   })),
@@ -399,8 +400,9 @@ export const LAMA_MASKOT: Maskot = {
       const u = x - yandaGeri(p, 1)
       goz(g, u, y + 4, 7, 16, i)
       bas(g, u + 10, y + 9, ['ee..ee', '.e..e.'])
+      yanak(g, u, y + 10, 5, 19)
       if (i === 'carpi') bas(g, u + 10, y + 13, ['.eeee.', 'e....e'])
-      else bas(g, u + 10, y + 12, i === 'asagi' || i === 'yukari' ? ['......', '.eeee.'] : ['e....e', '.eeee.'])
+      else bas(g, u + 10, y + 12, i === 'kis' ? ['..ee..', '..ee..'] : i === 'yukari' || i === 'kapali' ? ['......', '.eeee.'] : i === 'mutlu' ? ['eeeeee', '.erre.', '..ee..'] : ['e....e', '.eeee.'])
     },
     // renkli dokuma örtü
     amblem: (g, x, y) => bas(g, x - 1, y, ['rrrrrrrr', 'yryryryr', 'tttttttt']),

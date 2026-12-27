@@ -2,6 +2,40 @@
 
 All notable changes to Pixel Office (`piksel-ofis`). Versions between 1.2.0 and 2.5.0 were not published separately; their notes are kept here in order.
 
+## 4.2.2 (2026-12-27)
+
+### Fixed
+- On Windows the office started helper processes too often. On a busy computer each one held the chat, and every button in it, for seconds. In our test with six chats that no longer happened.
+
+### Changed
+- **Claude's character is now Clawd**, plainly drawn, in place of the fox.
+- Light or dark is asked once in 10 minutes for all chats, so after a change of the Windows theme the office follows within 10 minutes.
+- The longer a look at the process list takes, the more seldom it is taken. A Codex or agy run the chat starts itself is still looked for at once.
+
+## 4.2.0 (2026-12-27)
+
+### Added
+- Warmer faces, with a different look for working, thinking, waiting, stuck, done and idle.
+- The whip cracks on things too, the room shows you are holding it, and the boss has new lines.
+- Curtains, a hanging plant, a calmer floor and softer shadows.
+
+### Changed
+- On the week chart "Now" stays beside its pin, and the real time is written under the clock.
+- Balloons leave faces and wall labels clear wherever there is room.
+- The cost scan runs only while Meters is open, and chats share its result. A closed pane polls far less often.
+
+### Fixed
+- Settings, the surprise count and the weekly readings now last: a damaged store file is repaired at start.
+- The list of weekly readings no longer freezes when full; it covers the whole week.
+- "No word from the subagent" goes away once the agent has stopped.
+- The demo no longer says "Nobody is working right now"; `/ofis demo 0` shows the help.
+
+### Removed
+- The picture size setting (- / +) and the "Resource use" line.
+
+### Known limits
+- Checked in the test run and by looking at rendered pictures, not by eye in the live pane. The repair of a damaged store was tested, not yet seen on a real one.
+
 ## 4.1.1 (2026-12-22)
 
 ### Fixed

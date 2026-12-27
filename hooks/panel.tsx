@@ -3,7 +3,7 @@
 import type { EngineInterface, RenderElement, RenderInput } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 import type { BreakdownItem, Tab, UiPrefs, Worker } from '../types'
-import { paneSeen, refreshBreakdown, resourceLine, syncCosts } from './algilama'
+import { paneSeen, refreshBreakdown, syncCosts } from './algilama'
 import { type Tercih, saveTercih } from './tercih'
 import { type Snap, keepSnap, paint, present, readSnap, shownSnap, yerlesimi } from './cizim'
 import { DILLER, DIL_ADI, type Lang, getLang, pct, setLang, t, tx, sec } from './dil'
@@ -15,7 +15,7 @@ import { PRICE_DATE } from './fiyat'
 import { type HudInput, KATEGORI_RENGI, altYazisi, categoryName, claudeTag, limitForecast, ozetParcalari, useHudTheme } from './hud'
 import { type Durum, adOf, durumOf, istek, kilitOf, modelOf, ozetOf, saatYazisi, satir, sirala, sureOf } from './kisi'
 import { kalanPct } from './kota'
-import { esc, fmtTokens, limitLabel, modelLabel, modelLine, resetIn, scaleOf, stepScale, yerel } from './logic'
+import { esc, fmtTokens, limitLabel, modelLabel, modelLine, resetIn, yerel } from './logic'
 import { usdText } from './maliyet'
 import { dokunus, hizKalan, hizlandir, kirbacDegis, surenTepki } from './tepki'
 import { type Bolge, type Yama, bolgeler, yama } from './yama'
@@ -33,7 +33,7 @@ type Girdi = RenderInput<'Pane'>
 
 // —— ölçü ——
 
-/** Masaüstünün bir panel hücresi yaklaşık bu kadar pikseldir; Ayarlar → Boyut bu tahmini düzeltir. */
+/** Masaüstünün bir panel hücresi yaklaşık bu kadar pikseldir. */
 const HUCRE_X = 8
 const HUCRE_Y = 17
 /** Panelin resmin çevresinde bıraktığı pay (px). */
@@ -43,26 +43,26 @@ const SUTUN = 40
 const ARALIK = 2
 
 export type Duzen = 'dar' | 'orta' | 'genis'
-export type Olcu = { duzen: Duzen; en: number; sahneEn: number; sahneBoy: number; listeEn: number; k: number }
+export type Olcu = { duzen: Duzen; en: number; sahneEn: number; sahneBoy: number; listeEn: number }
 
 /**
  * Panelin düzeni ve resmin boyu. Yalnız panelin boyuna bakar: çağrı kartı ya da liste uzayınca resim boy
  * değiştirmez, yoksa ızgara yeniden kurulur ve kapıya yürüyen kişi yerine ışınlanırdı.
  */
-export function olcuOf(sutun: number, satirSayisi: number, k: number): Olcu {
+export function olcuOf(sutun: number, satirSayisi: number): Olcu {
   // yüzey boyunu bildirmediyse makul bir panel varsayılır
-  const en = Math.max(260, Math.round((Number.isFinite(sutun) ? sutun : 60) * HUCRE_X * k) - PAY)
-  const boy = Math.round((Number.isFinite(satirSayisi) ? satirSayisi : 40) * HUCRE_Y * k)
+  const en = Math.max(260, Math.round((Number.isFinite(sutun) ? sutun : 60) * HUCRE_X) - PAY)
+  const boy = Math.round((Number.isFinite(satirSayisi) ? satirSayisi : 40) * HUCRE_Y)
   if (en >= 900) {
-    const sahneEn = en - Math.round((SUTUN + ARALIK) * HUCRE_X * k)
+    const sahneEn = en - (SUTUN + ARALIK) * HUCRE_X
 
-    return { duzen: 'genis', en, sahneEn, sahneBoy: Math.max(240, boy - 16), listeEn: Math.round(SUTUN * HUCRE_X * k), k }
+    return { duzen: 'genis', en, sahneEn, sahneBoy: Math.max(240, boy - 16), listeEn: SUTUN * HUCRE_X }
   }
   // iki sütunlu liste ve tek satırlık başlık ancak bu enden sonra kırpılmadan sığar
-  if (en >= 640) return { duzen: 'orta', en, sahneEn: en, sahneBoy: Math.max(240, Math.round((boy - 60) * 0.72)), listeEn: Math.floor(en / 2) - 8, k }
+  if (en >= 640) return { duzen: 'orta', en, sahneEn: en, sahneBoy: Math.max(240, Math.round((boy - 60) * 0.72)), listeEn: Math.floor(en / 2) - 8 }
 
   // tek sütun: en genişledikçe resim daha çok yer alır, odalar adlarıyla sığsın
-  return { duzen: 'dar', en, sahneEn: en, sahneBoy: Math.max(220, Math.round((boy - 80) * (en >= 440 ? 0.72 : 0.62))), listeEn: en, k }
+  return { duzen: 'dar', en, sahneEn: en, sahneBoy: Math.max(220, Math.round((boy - 80) * (en >= 440 ? 0.72 : 0.62))), listeEn: en }
 }
 
 /** Eski kayıtlardaki sekme adları yenilerine düşer. */
@@ -113,6 +113,14 @@ export const kirbacSimgesi = (elde: boolean): string => {
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="24" height="24" shape-rendering="crispEdges"><path fill="#6B3F1F" d="M2 13h1v2h-1zM3 11h1v2h-1zM4 9h1v2h-1z"/><path fill="${c}" d="M5 7h1v2h-1zM6 5h1v2h-1zM7 4h2v1h-2zM9 3h3v1h-3zM12 4h1v1h-1zM13 5h1v3h-1zM12 8h1v1h-1zM10 9h2v1h-2zM9 10h1v2h-1zM10 12h3v1h-3z"/></svg>`
 }
 
+/** Konuşma balonu: yanındaki düğme sohbete yazar. */
+const sohbetSimgesi = (koyu: boolean): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="24" height="24" shape-rendering="crispEdges"><path fill="${koyu ? '#8FB3B8' : '#4D7C84'}" d="M3 2h10v1h1v7h-1v1h-6v1h-1v1h-1v1h-1v-3h-1v-1h-1v-7h1z"/><path fill="${koyu ? '#1E2A2C' : '#FFFFFF'}" d="M5 6h2v2h-2zM8 6h1v2h-1zM10 6h1v2h-1z"/></svg>`
+
+/** Kırbaç eldeyken odanın çevresi: ip gibi burgulu çerçeve, köşede kırbacın kendisi. */
+const kirbacCercevesi = (w: number, h: number): string =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges"><g fill="none" stroke-width="4"><path stroke="#6B3F1F" d="M2 2h${w - 4}v${h - 4}h-${w - 4}z"/><path stroke="#F0A92E" stroke-dasharray="10 6" d="M2 2h${w - 4}v${h - 4}h-${w - 4}z"/></g><path fill="#6B3F1F" d="M0 0h32v32h-32z"/><path fill="#FFF3D6" d="M2 2h28v28h-28z"/>${kirbacSimgesi(true).replace('<svg ', '<svg x="4" y="4" ')}</svg>`
+
 /** "Daha hızlı ol de"nin sonucu. */
 const hizDurumu = (n: 'gidiyor' | 'gitti' | 'kutuda' | 'olmadi'): string =>
   n === 'kutuda'
@@ -136,7 +144,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
   const prefs = await read($, prefsA)
   setLang(prefs.lang)
   // panel görünüyor: arka plandan dönüldüyse resim hemen güncellenir
-  if (paneSeen(await $.clock.now())) void paint($).catch(() => undefined)
+  if (paneSeen($, await $.clock.now())) void paint($).catch(() => undefined)
   const tema: Tema = e.surface === 'desktop' ? await read($, themeA) : 'dark'
   await read($, frameA)
   const sekme = sekmeOf(prefs.tab)
@@ -148,12 +156,15 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
   const now = await $.clock.now()
   const { workers, usage } = live
   const boss = workers.find(w => w.id === 'boss')
-  const o = olcuOf(e.props.bodyColumns, e.props.scroll.bodyRows, scaleOf(prefs))
+  const o = olcuOf(e.props.bodyColumns, e.props.scroll.bodyRows)
 
   const sakla = (f: (p: UiPrefs) => Partial<Tercih>) => () => void saveTercih($, f)
   const sekmeAc = (tab: Tab) => () => {
     void update($, prefsA, p => ({ ...p, tab }))
-    if (tab === 'sayac') void refreshBreakdown($).catch(() => undefined)
+    if (tab !== 'sayac') return
+    void refreshBreakdown($).catch(() => undefined)
+    // günlük taraması yalnız sayaçlar görünürken çalışır
+    void syncCosts($).catch(() => undefined)
   }
 
   // —— üst satır: sekmeler ve ayarlar ——
@@ -174,7 +185,6 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
       onPress={() => void update($, prefsA, p => ({ ...p, settings: p.settings !== true }))}
     />
   )
-  const kaynak = acik ? await resourceLine($, now) : ''
   const defter = await read($, defterA)
   const defterCizimi = acik && Svg ? defterResmi(defter, tema === 'dark') : undefined
   const ayarlar = acik ? (
@@ -194,23 +204,16 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
             void saveTercih($, () => ({ lang }))
           }}
         />
-        <Box flexDirection="row" gap="xs" alignItems="center">
-          <Button key="sizeDown" label="−" onPress={sakla(p => ({ olcek: stepScale(scaleOf(p), -1) }))} />
-          <Text dimColor tabular>{`${tx('Boyut', 'Size')} ${pct(scaleOf(prefs) * 100)}`}</Text>
-          <Button key="sizeUp" label="+" onPress={sakla(p => ({ olcek: stepScale(scaleOf(p), 1) }))} />
-        </Box>
       </Box>
       <Box key="defter" flexDirection="column" gap="xs">
         <Text dimColor size="footnote" tabular>
           {defterYazisi(defter)}
         </Text>
+        <Text dimColor size="footnote">
+          {sec('İpucu: aynı yere art arda dokun. Kimi sürpriz de günü gelince kendi çıkar.', 'Hint: poke the same spot again and again. A few turn up by themselves on the right day.', 'Tipp: Tipp mehrmals auf dieselbe Stelle. Manche kommen am richtigen Tag von selbst.', 'Pista: toca varias veces el mismo sitio. Algunas aparecen solas el día indicado.', 'Astuce : touche plusieurs fois le même endroit. Certaines viennent seules le bon jour.')}
+        </Text>
         {Svg && defterCizimi ? <Svg source={defterCizimi.svg} alt={defterYazisi(defter)} width={defterCizimi.w} height={defterCizimi.h} /> : null}
       </Box>
-      {kaynak ? (
-        <Text dimColor size="footnote">
-          {kaynak}
-        </Text>
-      ) : null}
     </Box>
   ) : null
 
@@ -520,7 +523,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
     return (
       <Box flexDirection="row" gap="xl" alignItems="flex-start">
         {bolumler.map((b, i) => (
-          <Box key={`b-${i}`} flexDirection="column" width={Math.floor(bolumEn / HUCRE_X / o.k)} minWidth={0}>
+          <Box key={`b-${i}`} flexDirection="column" width={Math.floor(bolumEn / HUCRE_X)} minWidth={0}>
             {b}
           </Box>
         ))}
@@ -605,7 +608,7 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
         const y = son ? (tepkide = yama(girdi, yer, b, son, now, defter.yeni?.at === son.at)) : undefined
         const ad = kirbacta ? sec(`Kırbaçla: ${b.ad}`, `Crack the whip: ${b.ad}`, `Peitsche: ${b.ad}`, `Látigo: ${b.ad}`, `Fouet : ${b.ad}`) : sec(`Dokun: ${b.ad}`, `Poke: ${b.ad}`, `Anstupsen: ${b.ad}`, `Tocar: ${b.ad}`, `Toucher : ${b.ad}`)
         sira.push(
-          <Button key={`dokun-${b.hedef}-${b.x}`} plain label={y ? `${b.ad}: ${y.soz}` : ad} onPress={() => void dokunus($, b.hedef, b.kisi !== undefined && kirbacta ? 'kirbac' : b.kisi === undefined ? 'esya' : 'soz', b.adet, d => void bul($, surprizOf(d, b.ruh), d.at)).catch(() => undefined)}>
+          <Button key={`dokun-${b.hedef}-${b.x}`} plain label={y ? `${b.ad}: ${y.soz}` : ad} onPress={() => void dokunus($, b.hedef, kirbacta ? 'kirbac' : b.kisi === undefined ? 'esya' : 'soz', b.adet, d => void bul($, surprizOf(d, b.ruh), d.at)).catch(() => undefined)}>
             <Svg source={bosluk(b.w, b.h)} alt={y ? y.soz : ad} width={b.w} height={b.h} />
           </Button>,
         )
@@ -635,6 +638,11 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
   const sahne = (
     <Box key="sahne" position="relative" flexDirection="column">
       {resim}
+      {dokunulur && kirbacta ? (
+        <Box key="kirbac-elde" position="absolute" top={0} left={0}>
+          <Svg source={kirbacCercevesi(hud.width, hud.height)} alt={sec('Kırbaç elinde', 'You are holding the whip', 'Du hältst die Peitsche', 'Tienes el látigo', 'Tu tiens le fouet')} width={hud.width} height={hud.height} />
+        </Box>
+      ) : null}
       {dokunmaKatmani()}
     </Box>
   )
@@ -642,16 +650,34 @@ export async function panelCiz($: $, e: Girdi): Promise<RenderElement> {
   // gösteride çalışan uydurmadır: sohbete söylenecek bir şey yok
   const calisan = !live.gosteri && (live.turn.active || ozet.calisan > 0)
   const hizNotu = tepki.hizlan && kalanSn > 0 ? hizDurumu(tepki.hizlan.nasil) : ''
+  // iki satır: üstteki oyundur, alttaki tek düğme sohbete yazar
+  const oyunNotu = kirbacta
+    ? sec('Kişiye ya da eşyaya tıkla. Şakadır, sohbete gitmez.', 'Click a person or a thing. Just a joke, nothing reaches the chat.', 'Klick auf Personen oder Dinge. Nur Spaß, nichts geht in den Chat.', 'Toca a alguien o algo. Es broma, no llega al chat.', 'Clique sur quelqu’un ou un objet. Pour rire, rien ne va au chat.')
+    : sec('Odada her şeye dokunabilirsin; sohbete gitmez.', 'Poke anything in the room; nothing reaches the chat.', 'Tipp alles im Raum an; nichts geht in den Chat.', 'Toca lo que quieras; nada llega al chat.', 'Touche à tout dans la pièce ; rien ne va au chat.')
+  const sohbetNotu = hizNotu
+    || (live.gosteri
+      ? sec('Gösteride kapalı: ekip uydurma.', 'Off during the demo: the team is made up.', 'In der Vorführung aus: Das Team ist erfunden.', 'Desactivado en la demostración: el equipo es ficticio.', 'Désactivé pendant la démo : l’équipe est fictive.')
+      : calisan
+        ? sec('Sohbete senin adına tek cümle yazar.', 'Writes one line to the chat in your name.', 'Schreibt in deinem Namen einen Satz in den Chat.', 'Escribe una frase en el chat en tu nombre.', 'Écrit une phrase au chat en ton nom.')
+        : tx('Şu an çalışan yok.', 'Nobody is working right now.'))
   const araclar = (
-    <Box key="araclar" flexDirection="row" gap="xs" alignItems="center" flexWrap="wrap">
-      {dokunulur ? <Svg source={kirbacSimgesi(kirbacta)} alt={tx('Kırbaç', 'Whip')} width={24} height={24} /> : null}
-      {dokunulur ? <Button key="kirbac" label={kirbacta ? tx('Kırbacı bırak', 'Put the whip back') : tx('Kırbacı al', 'Take the whip')} variant={kirbacta ? 'primary' : 'secondary'} onPress={() => void kirbacDegis($).catch(() => undefined)} /> : null}
-      <Button key="hizlan" label={tx('Daha hızlı ol de', 'Tell it to hurry')} variant="secondary" dimColor={!calisan || kalanSn > 0} onPress={() => (calisan ? void hizlandir($).catch(() => undefined) : undefined)} />
-      {hizNotu || kirbacta || !calisan ? (
-        <Text dimColor size="footnote">
-          {hizNotu || (kirbacta ? tx('Bir karaktere tıkla: yalnız eğlence, modele gitmez.', 'Click a character: just for fun, nothing goes to the model.') : tx('Şu an çalışan yok.', 'Nobody is working right now.'))}
-        </Text>
+    <Box key="araclar" flexDirection="column" gap="xs">
+      {dokunulur ? (
+        <Box key="oyun" flexDirection="row" gap="xs" alignItems="center" flexWrap="wrap">
+          <Svg source={kirbacSimgesi(kirbacta)} alt={tx('Kırbaç', 'Whip')} width={24} height={24} />
+          <Button key="kirbac" label={kirbacta ? tx('Kırbacı bırak', 'Put the whip back') : tx('Kırbacı al', 'Take the whip')} variant={kirbacta ? 'primary' : 'secondary'} onPress={() => void kirbacDegis($).catch(() => undefined)} />
+          <Text dimColor={!kirbacta} color={kirbacta ? RENK[tema].bekleyen : undefined} size="footnote">
+            {oyunNotu}
+          </Text>
+        </Box>
       ) : null}
+      <Box key="sohbet" flexDirection="row" gap="xs" alignItems="center" flexWrap="wrap">
+        <Svg source={sohbetSimgesi(tema === 'dark')} alt={sec('Sohbete yazar', 'Writes to the chat', 'Schreibt in den Chat', 'Escribe en el chat', 'Écrit au chat')} width={24} height={24} />
+        <Button key="hizlan" label={tx('Daha hızlı ol de', 'Tell it to hurry')} variant="secondary" dimColor={!calisan || kalanSn > 0} onPress={() => (calisan ? void hizlandir($).catch(() => undefined) : undefined)} />
+        <Text dimColor size="footnote">
+          {sohbetNotu}
+        </Text>
+      </Box>
     </Box>
   )
   if (o.duzen === 'genis')

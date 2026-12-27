@@ -201,7 +201,7 @@ export function sahneOf(g: SahneGirdisi): HamSahne {
     gelenler: workers.filter(w => w.id !== 'boss' && w.activity !== 'leaving').map(w => gelen(w, now, kilit, globalLoop)),
     yazi: {
       pencere: EVRE_ADI(evreOf(s.h)),
-      saat: sec('Saat', 'Clock', 'Uhr', 'Reloj', 'Heure'),
+      saat: `${String(s.h).padStart(2, '0')}:${String(s.m).padStart(2, '0')}`,
       baglam: usage.ctxPct === undefined ? sec('Bağlam ölçülmedi', 'Context unknown', 'Kontext unbekannt', 'Contexto sin dato', 'Contexte inconnu') : `${t('Bağlam')} ${pct(usage.ctxPct)}`,
       hak: hakSozleri(usage, now),
       ...(plan ? { plan: sec(`${plan.done}/${plan.total} adım bitti`, `${plan.done}/${plan.total} steps done`, `${plan.done}/${plan.total} Schritte`, `${plan.done}/${plan.total} pasos`, `${plan.done}/${plan.total} étapes`) } : {}),

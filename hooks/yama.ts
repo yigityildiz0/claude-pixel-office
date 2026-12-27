@@ -20,7 +20,7 @@ import type { OdaPlan, Yer } from './oda-plan'
 import { maskotOf } from './oda-sahne'
 import type { OdaBellek } from './oda-yol'
 import { yoldaMi } from './oda-yol'
-import { ESYA_SOZU, type Ruh, TACIM, dilde } from './sozler'
+import { ESYA_ORTAK, ESYA_SOZU, type Ruh, TACIM, dilde } from './sozler'
 import { esyaSozu, havali, kendiSozu, ruhOf, sozOf, sozlerOf } from './tepki'
 import { TEPKI_POZU, type TurAdi, turOf } from './turler'
 
@@ -58,7 +58,7 @@ const YERDE: Readonly<Partial<Record<string, EsyaAdi>>> = {
   sunucu2: 'sunucu', testTezgahi: 'sunucu', masaTenisi: 'oyun', atari: 'oyun', akvaryum: 'akvaryum', armut: 'koltuk',
 }
 
-/** Odanın dokunulabilir yerleri, satır satır. `kirbac` eldeyken yalnız kişiler hedeftir. */
+/** Odanın dokunulabilir yerleri, satır satır. Kırbaç eldeyken de aynı yerler karşılık verir. */
 export function bolgeler(b: OdaBellek, i: Pick<HudInput, 'workers' | 'now'>, kirbac: boolean): Bolge[][] {
   const L = b.plan
   const { k } = L
@@ -66,12 +66,13 @@ export function bolgeler(b: OdaBellek, i: Pick<HudInput, 'workers' | 'now'>, kir
   const kisi = new Map(i.workers.map(w => [w.id, w]))
   type Aday = { x0: number; x1: number; y0: number; y1: number; hedef: string; ad: string; kisi?: string; ruh?: Ruh; adet: number }
   const l: Aday[] = []
-  const esya = (ad: EsyaAdi, x: number, w: number, y0: number, y1: number, alt?: number) => { if (!kirbac) l.push({ x0: x, x1: x + w, y0, y1, hedef: `esya:${ad}#${x}${alt === undefined ? '' : `#${alt}`}`, ad: ESYA_ADI(ad), adet: ESYA_SOZU[ad].length }) }
+  const esya = (ad: EsyaAdi, x: number, w: number, y0: number, y1: number, alt?: number) => { l.push({ x0: x, x1: x + w, y0, y1, hedef: `esya:${ad}#${x}${alt === undefined ? '' : `#${alt}`}`, ad: ESYA_ADI(ad), adet: kirbac ? 1 + ESYA_ORTAK.length : ESYA_SOZU[ad].length }) }
   const oturan = (id: string, q: Yer) => {
     const w = kisi.get(id)
     if (!w) return
     const kutu = { x0: q.x, x1: q.x + q.w, y0: q.y - UST, y1: q.y + on }
-    if (id !== 'boss' && yoldaMi(b, id, i.now)) { if (!kirbac) l.push({ ...kutu, hedef: `esya:yolda#${id}`, ad: adOf(w), adet: 2 }) } else l.push({ ...kutu, hedef: `kisi:${id}`, ad: adOf(w), kisi: id, ruh: ruhOf(w, i.now), adet: sozlerOf(ruhOf(w, i.now), turOf(maskotOf(w)), kirbac ? 'kirbac' : 'soz').length })
+    if (id !== 'boss' && yoldaMi(b, id, i.now)) l.push({ ...kutu, hedef: `esya:yolda#${id}`, ad: adOf(w), adet: 2 })
+    else l.push({ ...kutu, hedef: `kisi:${id}`, ad: adOf(w), kisi: id, ruh: ruhOf(w, i.now), adet: sozlerOf(ruhOf(w, i.now), turOf(maskotOf(w)), kirbac ? 'kirbac' : 'soz').length })
   }
   for (const q of L.duvar) if (DUVAR[q.tur] && (q.tur !== 'pencere' || q.yazi.length)) esya(DUVAR[q.tur]!, q.x, q.w, 4, L.duvarH)
   for (const q of L.pano?.kalemler ?? []) if (DUVAR[q.tur]) esya(DUVAR[q.tur]!, q.x, q.w, L.pano!.y + 2, L.pano!.y + (k === 1 ? 38 : 29) + L.yaziH + 4)
@@ -135,7 +136,8 @@ const dik = (x: number, y: number, w: number, h: number, c: string): string => `
 const boyOf = (k: number): number => (k >= 4 ? 15 : k === 3 ? 13 : 12)
 export type Balon = Box & { sekil: string; kutular: YaziKutusu[] }
 /** Konuşma balonu: ucu (ux, uy) noktasında, resmin içinde kalır; uzun söz iki satıra bölünür. Ölçüler px. */
-export function balon(soz: string, ux: number, uy: number, W: number, k: number, hepAltta = false): Balon {
+export type Yon = 'ust' | 'alt' | 'sag' | 'sol'
+export function balon(soz: string, ux: number, uy: number, W: number, k: number, yon: Yon = 'ust'): Balon {
   const boy = boyOf(k)
   const enCok = Math.min(W - 12, 230)
   const en = (s: string): number => yaziEn(s, boy, true)
@@ -149,21 +151,63 @@ export function balon(soz: string, ux: number, uy: number, W: number, k: number,
   const h = Math.ceil((satir.length * (boy + 3) + 9) / k) * k
   const kuyruk = 3 * k
   // yukarıda yer yoksa balon ucun altına iner
-  const altta = hepAltta || uy - h - kuyruk < 2
-  const x = Math.max(4, Math.min(W - w - 4, Math.round(ux - w / 2)))
-  const y = altta ? uy + kuyruk : uy - h - kuyruk
+  const yanda = yon === 'sag' || yon === 'sol'
+  const altta = !yanda && (yon === 'alt' || uy - h - kuyruk < 2)
   const q = k
+  const x = yanda ? Math.max(4, Math.min(W - w - 4, yon === 'sag' ? ux + 2 * q : ux - w - 2 * q)) : Math.max(4, Math.min(W - w - 4, Math.round(ux - w / 2)))
+  const y = yanda ? Math.max(2, Math.round((uy - h / 2) / k) * k) : altta ? uy + kuyruk : uy - h - kuyruk
   const uc = Math.max(x + 2 * q, Math.min(x + w - 5 * q, Math.round(ux - q)))
   const ty = altta ? y - kuyruk + q : y + h - q
   let s = dik(x + q, y, w - 2 * q, h, CIZGI) + dik(x, y + q, w, h - 2 * q, CIZGI) + dik(x + q, y + q, w - 2 * q, h - 2 * q, ZEMIN)
-  s += altta ? dik(uc, ty, 3 * q, 2 * q, CIZGI) + dik(uc + q, ty + q, q, 2 * q, ZEMIN) : dik(uc, ty + q, 3 * q, 2 * q, CIZGI) + dik(uc + q, ty, q, 2 * q, ZEMIN)
+  const yy = Math.max(y + 2 * q, Math.min(y + h - 5 * q, uy - q))
+  s += yanda ? (yon === 'sag' ? dik(x - 2 * q, yy, 3 * q, 3 * q, CIZGI) + dik(x - q, yy + q, 3 * q, q, ZEMIN) : dik(x + w - q, yy, 3 * q, 3 * q, CIZGI) + dik(x + w - 2 * q, yy + q, 3 * q, q, ZEMIN))
+    : altta ? dik(uc, ty, 3 * q, 2 * q, CIZGI) + dik(uc + q, ty + q, q, 2 * q, ZEMIN) : dik(uc, ty + q, 3 * q, 2 * q, CIZGI) + dik(uc + q, ty, q, 2 * q, ZEMIN)
   const kutular: YaziKutusu[] = []
   satir.forEach((t, i) => {
     const ty2 = y + 5 + (i + 1) * (boy + 3) - 3
     s += `<text x="${x + w / 2}" y="${ty2}" text-anchor="middle" font-family="Bahnschrift,'DIN Alternate','Segoe UI Variable Text','Segoe UI',system-ui,sans-serif" font-stretch="87%" font-weight="600" font-size="${boy}" fill="${CIZGI}">${kac(t)}</text>`
     kutular.push({ x: x + w / 2 - en(t) / 2, y: ty2 - boy * 0.76, w: en(t), h: boy, s: t })
   })
-  return { x, y: altta ? y - kuyruk : y, w, h: h + kuyruk, sekil: `<g shape-rendering="crispEdges">${s}</g>`, kutular }
+  return { x: yon === 'sag' ? x - 2 * q : x, y: altta ? y - kuyruk : y, w: w + (yanda ? 2 * q : 0), h: h + (yanda ? 0 : kuyruk), sekil: `<g shape-rendering="crispEdges">${s}</g>`, kutular }
+}
+
+const ortusme = (a: Box, b: Box): number => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+/** Balonun en az şeyi örttüğü yer. Yukarısı boşsa yukarısı; değilse yan, en son alt. `ben`: konuşanın görünen yeri (px). */
+function balonYeri(soz: string, L: OdaPlan, ben: Box, ustUc: number, kendisi?: Yer): Balon {
+  const { k } = L
+  const cx = ben.x + ben.w / 2
+  const orta = Math.round((ben.y + ben.h * 0.45) / k) * k
+  // örtülmemesi gerekenler ve ağırlıkları: duvar yazıları, konuşanın yüzü, sonra öteki yüzler ve levhalar
+  const yazi = (L.yaziH + 3) * k
+  const kacin: [Box, number][] = [
+    [{ x: 0, y: L.duvarH * k - yazi, w: L.W, h: yazi }, 6],
+    [{ x: 0, y: 0, w: L.W, h: L.duvarH * k - yazi }, 2],
+    [ben, 8],
+  ]
+  if (L.pano) kacin.push([{ x: 0, y: L.pano.y * k, w: L.W, h: ((k === 1 ? 38 : 29) + L.yaziH + 6) * k }, 4])
+  for (const q of L.yerler) {
+    if (!q.kisi && q.tur !== 'patron') continue
+    const x = (q.x + q.w / 2) * k
+    if (q !== kendisi) kacin.push([{ x: x - 16 * k, y: (q.y - UST) * k, w: 32 * k, h: UST * k }, 2.5])
+    kacin.push([{ x: q.x * k, y: (q.y + MASA_UST) * k, w: q.w * k, h: L.on * k }, 1.5])
+  }
+  const l: [Balon, number][] = [
+    [balon(soz, cx, ustUc, L.W, k), 0],
+    [balon(soz, ben.x + ben.w + k, orta, L.W, k, 'sag'), 0.05],
+    [balon(soz, ben.x - k, orta, L.W, k, 'sol'), 0.06],
+    [balon(soz, cx, ben.y + ben.h, L.W, k, 'alt'), 0.12],
+    // masanın altı: yüz de ad da açık kalır
+    ...(kendisi ? [[balon(soz, cx, (kendisi.y + MASA_UST + L.on + 2) * k, L.W, k, 'alt'), 0.2] as [Balon, number]] : []),
+  ]
+  let iyi = l[0]![0]
+  let en = Infinity
+  for (const [b, p] of l) {
+    if (b.y < 0 || b.y + b.h > L.H) continue
+    const puan = p + kacin.reduce((t, [q, a]) => t + a * ortusme(b, q), 0) / (b.w * b.h)
+    if (puan < en - 1e-6) { en = puan; iyi = b }
+  }
+
+  return iyi
 }
 
 /** Kırbacın üç karesi: geriye alınır, uzanır, şaklar. Sanat pikseli; (hx, y) değdiği yer. */
@@ -242,10 +286,12 @@ export function yama(i: HudInput, b: OdaBellek, z: Bolge, d: Dokunma, now: numbe
     const [soz = ''] = esyaSozu(d)
     if (d.hedef.startsWith('esya:yolda#')) { const y = yoldaBalon(i, b, d.hedef.slice(11), soz, d.at, now); if (y) return y }
     const duvarda = z.y < L.duvarH * k && z.y + z.h <= L.duvarH * k + 1
-    const film = esyaFilmi({ L, hedef: d.hedef, n: d.n, at: d.at, now, hareket: i.motion, isik, gece: evre === 'gece', saat: oda.saat, kutla })
+    const film = esyaFilmi({ L, hedef: d.hedef, n: d.n, at: d.at, now, hareket: i.motion, isik, gece: evre === 'gece', saat: oda.saat, kutla, kirbac: d.tur === 'kirbac' })
     // söz oyunun üstüne binmez: yerdeki eşyada kareler balonun altında kalır
     const tepe = film ? Math.max(z.y + 6 - 18 * k, Math.min(z.y + 6, film.kutu.y * k)) : z.y + 6
-    const bl = balon(soz, z.x + z.w / 2, duvarda ? z.y + z.h + (d.hedef.startsWith('esya:kapi') ? 9 * k : 0) : tepe, L.W, k, duvarda)
+    const bl = duvarda ? balon(soz, z.x + z.w / 2, z.y + z.h + (d.hedef.startsWith('esya:kapi') ? 9 * k : 0), L.W, k, 'alt') : balonYeri(soz, L, z, tepe)
+    // kırbaç eşyanın ortasında şaklar
+    const sak = d.tur === 'kirbac' && i.motion ? kirbacCiz(Math.min(L.w - 30, Math.round((z.x + z.w / 2) / k)), Math.round((z.y + z.h / 2) / k), now, d.at) : ''
     // güneş gözlüğü
     const c = havali(d) ? kediYeri(L) : undefined
     const g = c ? (c.uyur ? [c.x + 9, c.y - 6] : [c.x + 1, c.y - 10]) : [0, 0]
@@ -253,8 +299,9 @@ export function yama(i: HudInput, b: OdaBellek, z: Bolge, d: Dokunma, now: numbe
     let kutu: Box = bl
     if (film) kutu = birlestir(kutu, pxKutu(film))
     if (c) kutu = birlestir(kutu, { x: c.x * k, y: (c.y - c.h) * k, w: c.w * k, h: c.h * k })
+    if (sak) kutu = birlestir(kutu, { x: z.x + z.w / 2 - 6 * k, y: z.y + z.h / 2 - 14 * k, w: 36 * k, h: 28 * k })
     kutu = tamKutu(kutu, k, L)
-    const ic = (film || gozluk ? katman((film?.svg ?? '') + gozluk) : '') + bl.sekil
+    const ic = (film || gozluk || sak ? katman((film?.svg ?? '') + gozluk + sak) : '') + bl.sekil
     const oyna = film?.oyna
     // eşyanın kendisi kıpırdıyorsa oda yalnız onun çevresinde yeniden çizilir
     let alt = ''
@@ -278,9 +325,9 @@ export function yama(i: HudInput, b: OdaBellek, z: Bolge, d: Dokunma, now: numbe
   const ozel: Ozel[] = !i.motion
     ? [{ t0: d.at, t1: SON, a: kendi?.diz[0] ?? a, ...(kendi?.css === 'tas' ? { css: GOVDE.tas('') } : {}) }]
     : vur
-    ? [{ t0: d.at + 300, t1: d.at + 1200, a: 'takil' }, { t0: d.at + 1200, t1: SON, a, b: a2 }]
+    ? [{ t0: d.at + 300, t1: d.at + 1200, a: 'irkil' }, { t0: d.at + 1200, t1: SON, a, b: a2 }]
     : tac
-      ? [{ t0: d.at, t1: d.at + 350, a: 'el1' }, { t0: d.at + 350, t1: d.at + 2500, a: 'takil', sapkasiz: true }, { t0: d.at + 2500, t1: SON, a: 'sevin', b: 'dur' }]
+      ? [{ t0: d.at, t1: d.at + 350, a: 'el1' }, { t0: d.at + 350, t1: d.at + 2500, a: 'irkil', sapkasiz: true }, { t0: d.at + 2500, t1: SON, a: 'sevin', b: 'dur' }]
       : kendi
         ? kendiHareketi(kendi, d.at, now, SON)
         : [{ t0: d.at, t1: SON, a, b: a2 }]
@@ -288,7 +335,7 @@ export function yama(i: HudInput, b: OdaBellek, z: Bolge, d: Dokunma, now: numbe
   const bas = q.y - (M === MASKOTLAR.claude ? 32 : 29) + M.tepe
   const film = kisiFilmi({ cx, bas, masa: q.y, ek: i.motion ? kendi?.ek : undefined, tac: tac && i.motion, kutla, at: d.at, now, hareket: i.motion, isik })
   const soz = dilde(s.s)
-  const bl = balon(soz, cx * k, (q.y - UST - 6) * k, L.W, k)
+  const bl = balonYeri(soz, L, { x: (cx - 17) * k, y: (q.y - UST) * k, w: 34 * k, h: UST * k }, (q.y - UST - 6) * k, q)
   const kisiKutu: Box = { x: (q.x - 4) * k, y: (q.y - UST - 10) * k, w: (q.w + 8) * k, h: (UST + 12 + MASA_UST) * k }
   let kutu = birlestir(kisiKutu, bl)
   if (film) kutu = birlestir(kutu, pxKutu(film))

@@ -345,3 +345,22 @@ export function dropDuplicated(list: readonly CvAgent[], rich: readonly CvAgent[
     })
   })
 }
+
+/** How long the shared answer stands, as the chat that looked wrote it: a look that was dear is repeated seldom. */
+export function sharedEvery(text: string, least: number, most: number): number {
+  try {
+    const v = (JSON.parse(text) as { every?: unknown } | null)?.every
+
+    return typeof v === 'number' && Number.isFinite(v) ? Math.min(most, Math.max(least, v)) : least
+  } catch {
+    return least
+  }
+}
+
+/**
+ * How soon the process list is looked at again after a look that took `tookMs`. Starting a process holds the whole
+ * chat for as long as Windows takes to start it (0.7 to 4 s each on a loaded computer, measured 2026-12-27), so a
+ * dear look is spread out: four times its own time while a run is there to follow, ten times while there is none.
+ */
+export const lookAgainIn = (tookMs: number, isAnyRunning: boolean): number =>
+  isAnyRunning ? Math.min(60_000, Math.max(8000, tookMs * 4)) : Math.min(300_000, Math.max(8000, tookMs * 10))

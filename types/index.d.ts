@@ -289,8 +289,6 @@ export type UiPrefs = {
   lang?: 'tr' | 'en' | 'de' | 'es' | 'fr'
   /** 2.4: tema: yoksa ya da 'otomatik' ise yüzeyin kendi teması (masaüstü uygulaması, VS Code) */
   tema?: 'otomatik' | 'acik' | 'koyu'
-  /** 2.4: panel hücresinin piksel tahmininin düzeltmesi (Ayarlar → Boyut), 0,7–1,3 */
-  olcek?: number
 }
 
 /** Ofiste dokunulan şey ve verdiği karşılık; `n`: art arda kaçıncı dokunuş. */

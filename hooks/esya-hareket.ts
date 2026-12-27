@@ -437,7 +437,7 @@ export const ozelAn = (ad: EsyaAdi, n: number): OzelAn | undefined => { const e 
 
 const DUVAR_TURU: Readonly<Partial<Record<EsyaAdi, DuvarKalem['tur']>>> = { depo: 'erzak', su: 'sebil', saat: 'saat', takvim: 'cizelge', tahta: 'tahta', kapi: 'kapi' }
 
-export type FilmGirdisi = { kutla?: boolean; L: OdaPlan; hedef: string; n: number; at: number; now: number; hareket: boolean; isik: Isik; gece: boolean; saat: { h: number; m: number } }
+export type FilmGirdisi = { kutla?: boolean; kirbac?: boolean; L: OdaPlan; hedef: string; n: number; at: number; now: number; hareket: boolean; isik: Isik; gece: boolean; saat: { h: number; m: number } }
 /** Dokunulan eşyanın oynayan resmi; kendi hareketi olmayan yer için yoktur. */
 export function esyaFilmi(i: FilmGirdisi): Film | undefined {
   const { L, n } = i
@@ -664,7 +664,8 @@ export function esyaFilmi(i: FilmGirdisi): Film | undefined {
       return undefined
   }
 
-  return s.film()
+  // kırbaç yerdeki eşyayı sarsar
+  return s.film(i.kirbac ? oyna('transform-box:fill-box;transform-origin:50% 100%;animation:sal .4s steps(4) .32s 3') : undefined)
 }
 function aynala(g: Izgara): Izgara { return bas(iz(g.w, g.h), 0, 0, g, { ayna: true }) }
 

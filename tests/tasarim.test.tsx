@@ -6,7 +6,7 @@ import { test } from './zaman'
 import type { Usage, Worker } from '../types'
 import { setDil } from '../hooks/dil'
 import { hudSvg } from '../hooks/hud'
-import { mascotFor, scaleOf, stepScale } from '../hooks/logic'
+import { mascotFor } from '../hooks/logic'
 import { satir, sureOf } from '../hooks/kisi'
 
 const N = Date.UTC(2026, 11, 2, 9, 0, 0)
@@ -57,19 +57,13 @@ test('2.1: in English nothing of the picture, its text alternative or the list s
   expect([...new Set(wrong)]).toEqual([])
 })
 
-test('2.1 #7 #8: the size correction keeps to 70–130 %; a pane down to 236 × 200 px still lays out a whole house', () => {
-  expect(scaleOf({})).toBe(1)
-  expect(scaleOf({ olcek: 5 })).toBe(1.3)
-  expect(scaleOf({ olcek: 0.1 })).toBe(0.7)
-  expect(scaleOf({ olcek: 'x' })).toBe(1)
-  expect(stepScale(1, 1)).toBe(1.1)
-  expect(stepScale(1.3, 1)).toBe(1.3)
-  expect(stepScale(0.7, -1)).toBe(0.7)
+test('2.1 #8: a pane down to 236 × 200 px still lays out a whole house', () => {
   const hud = ciz(crew(6), 200, 100)
   expect(hud.width).toBe(236)
   expect(hud.height).toBeGreaterThanOrEqual(200)
   // nobody is left out of the picture for want of width
-  expect(new Set(hud.yazilar.map(y => y.s)).size).toBeGreaterThanOrEqual(7)
+  const yazilar = [...new Set(hud.yazilar.map(y => y.s))]
+  expect([yazilar, yazilar.length >= 7]).toEqual([yazilar, true])
   expect(hud.svg.length).toBeLessThan(131_072)
 })
 

@@ -1,0 +1,45 @@
+# Pixel Office for Claude Code (piksel-ofis)
+
+> A Claude Code plugin (mod) that draws the work of one chat and its subagents as a live pixel-art office in a pane beside the chat. It shows who is doing what, who is stuck and who is waiting for the person. MIT license.
+
+It is not a standalone app, a website, an npm package or an MCP server. It runs only inside Claude Code 2.1.354 or newer.
+
+## Install
+
+- Inside Claude Code: `/plugin install piksel-ofis --marketplace yigityildiz0/claude-pixel-office`
+- If that line is not recognised: `/plugin marketplace add yigityildiz0/claude-pixel-office`, then `/plugin install piksel-ofis@claude-pixel-office`
+- Then `/reload-plugins` in chats that are already open
+- Remove: `/plugin uninstall piksel-ofis`; its data stays in `~/.claude/plugins/data/piksel-ofis/`
+
+## Commands
+
+- `/ofis`: opens the pane
+- `/ofis demo [1-150]`: a pretend team for three minutes, no tokens spent
+- `/ofis demo stop`: ends the demo
+
+## Settings and defaults
+
+- Motion: on (Settings in the pane)
+- Language: the app's own; English, Turkish, German, Spanish, French (Settings in the pane)
+- `otomatikAc`: on; opens the pane at session start in the desktop app and VS Code (plugin option)
+- Light or dark: follows the app, nothing to set
+
+## Behaviour and limits
+
+- Calls no model and makes no network request (`network.hosts` is empty)
+- The only text it can send to the chat is the "Tell it to hurry" line, on the person's press, at most once a minute
+- The whip and clicks in the room are play: they change nothing in the agents' work, and work in the desktop app only
+- Shows only agents started by the chat it runs in, including Codex, Antigravity and Gemini CLI runs
+- The allowance forecast is an estimate; cost is an equivalent at API list prices, not a bill
+- In a terminal it is text only
+- Pictures in `docs/img/` are drawn by the mod's own code with a made-up team; they are not screenshots
+
+## Files
+
+- [README.md](README.md): the full guide, English then Turkish
+- [AGENTS.md](AGENTS.md): code map, tests and rules for contributors
+- [UPDATE.md](UPDATE.md): how to update an installed copy
+- [CHANGELOG.md](CHANGELOG.md): what changed in each version
+- `.claude-plugin/plugin.json`: manifest, options
+- `hooks/register.tsx`: entry point; `hooks/algilama.ts` detects work, `hooks/panel.tsx` draws the pane, `hooks/oda-*.ts` draw the room
+- `tests/`: run with `claude plugin test .`

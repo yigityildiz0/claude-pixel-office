@@ -33,6 +33,8 @@ export type Isik = {
   tema: Tema
   /** Eşya renkleri (ışıklanmış). */
   esya: Renkler
+  /** Hâl rozetleri: gece de okunur. */
+  rozet: Renkler
   /** Figürlerin ışığı. */
   figur: readonly [number, number, number]
   oda: { duvar: string; duvarAlt: string; duvarUst: string; cizgi: string; pervaz: string; yaziPano: string; zemin: string; zemin2: string; zemin3: string; derz: string; karo: string; karo2: string; hali: readonly (readonly [string, string])[]; golge: string }
@@ -59,15 +61,16 @@ export const isikOf = (evre: Evre, tema: Tema, hak: Hak): Isik => {
   const dk = hak === 'bitti' ? 0.78 : evre === 'gece' ? 0.9 : 1
   for (const [a, b] of Object.entries(DURUM)) esya[a] = isikla(b, [dk, dk, dk])
   const f = evre === 'gece' ? 0.94 : 1
+  const rozet: Renkler = Object.fromEntries(Object.entries({ ...TEMEL, q: '#E5404A', j: '#2FA35C' }).map(([a, b]) => [a, isikla(b, [dk, dk, dk])]))
   return {
-    evre, hak, tema, esya,
+    evre, hak, tema, esya, rozet,
     figur: [f * (hak === 'bitti' ? 0.72 : 1), f * (hak === 'bitti' ? 0.72 : 0.99), hak === 'bitti' ? 0.8 : 1],
     oda: {
       duvar: q(koyu ? '#7FA79F' : '#B5D3C6'), duvarAlt: q(koyu ? '#6C948D' : '#A2C5B7'), duvarUst: q(koyu ? '#4A3B48' : '#6B5560'), cizgi: q('#3A2A33'),
       pervaz: q(koyu ? '#E3D3B8' : '#FBF1DD'), 
       // yazı her ışıkta okunur: gece ve hak bitince şerit koyudur, gündüz çok kararmaz
       yaziPano: koyu || evre === 'gece' || hak === 'bitti' ? q('#4C3A40') : isikla('#F6EAD2', c.map(v => Math.max(v, 0.84)) as unknown as typeof c),
-      zemin: q(koyu ? '#B08D6C' : '#E8CFA6'), zemin2: q(koyu ? '#A78463' : '#E2C69A'), zemin3: q(koyu ? '#B99676' : '#EED8B3'), derz: q(koyu ? '#8F6E51' : '#CDAE80'),
+      zemin: q(koyu ? '#B28D69' : '#EACDA0'), zemin2: q(koyu ? '#AB8663' : '#E6C798'), zemin3: q(koyu ? '#B99572' : '#EED4AB'), derz: q(koyu ? '#9A7655' : '#D9BA8A'),
       karo: q(koyu ? '#B9BBB4' : '#EDEBDD'), karo2: q(koyu ? '#93A5A6' : '#C5D8D3'),
       hali: ([['#7DB9AF', '#5C9C93'], ['#A9BE7E', '#88A05F'], ['#B9A5CC', '#9883B2'], ['#A3C1D9', '#7FA3C2'], ['#E3C7B8', '#C9A592']] as const).map(([a, b]) => [q(koyu ? karis(a, '#3A3450', 0.22) : a), q(koyu ? karis(b, '#3A3450', 0.22) : b)] as const),
       golge: '#1E1022',

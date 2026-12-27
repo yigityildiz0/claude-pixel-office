@@ -34,7 +34,7 @@ export type OdaGirdi = {
   }
 }
 export type Yer = { tur: 'patron' | 'masa' | 'ayrilmis' | 'bosMasa' | 'banko' | 'kanepe'; kisi?: OdaKisi; x: number; y: number; w: number; sira: number }
-export type DuvarKalem = { tur: 'pencere' | 'tahta' | 'cizelge' | 'saat' | 'sebil' | 'erzak' | 'kapi' | 'tablo' | 'raf'; x: number; w: number; yazi: readonly string[]; no: number }
+export type DuvarKalem = { tur: 'pencere' | 'tahta' | 'cizelge' | 'saat' | 'sebil' | 'erzak' | 'kapi' | 'tablo' | 'raf' | 'sarmasik'; x: number; w: number; yazi: readonly string[]; no: number }
 export type Esya = { ad: string; x: number; y: number; w: number; h: number; no: number }
 export type Hali = { x: number; y: number; w: number; h: number; renk: number; tur: 'hali' | 'karo' | 'minder' | 'kapi' }
 export type OdaPlan = {
@@ -472,7 +472,7 @@ const duvarKur = (g: OdaGirdi, k: number, ic: number, _nesneH: number): { duvar:
   const ek = (t: Taslak, nereye: Taslak[]) => { if (bos >= t.w + G + 2) { nereye.push(t); bos -= t.w + G; return true } return false }
   ek({ tur: 'saat', w: Math.max(15, en(Y.saat)), yazi: [Y.saat] }, orta)
   const pen = { ...pencere, yazi: [] as string[] }
-  const dizi: [Taslak, Taslak[]][] = [[pen, orta], [{ tur: 'tablo', w: 16, yazi: [] }, sol], [pen, sag], [{ tur: 'raf', w: 25, yazi: [] }, sol], [pen, sol], [{ tur: 'tablo', w: 16, yazi: [] }, sag], [pen, orta], [{ tur: 'raf', w: 25, yazi: [] }, sag], [pen, sag], [{ tur: 'tablo', w: 16, yazi: [] }, orta], [pen, sol], [pen, orta], [pen, sag]]
+  const dizi: [Taslak, Taslak[]][] = [[pen, orta], [{ tur: 'tablo', w: 16, yazi: [] }, sol], [{ tur: 'sarmasik', w: 14, yazi: [] }, sag], [pen, sag], [{ tur: 'raf', w: 25, yazi: [] }, sol], [pen, sol], [{ tur: 'tablo', w: 16, yazi: [] }, sag], [pen, orta], [{ tur: 'raf', w: 25, yazi: [] }, sag], [pen, sag], [{ tur: 'tablo', w: 16, yazi: [] }, orta], [pen, sol], [pen, orta], [pen, sag]]
   for (const [t, n] of dizi) ek(t, n)
   return { duvar: yerlestir([...sol, ...(tahta ? [tahta] : []), c, ...orta, sebil, e, ...sag, kapi], ic) }
 }

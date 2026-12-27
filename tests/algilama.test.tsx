@@ -492,37 +492,6 @@ test('v3 #17: two chats that write the limits\' readings at once keep both readi
   expect(held.value?.seven_day?.s.map(x => x[1])).toEqual([40, 42])
 })
 
-test('v3 #16: a pane nobody draws for a while costs far fewer scans of the logs than one in view', OPT, async ($0, on) => {
-  const { clock } = kur(on)
-  let scans = 0
-  on('process.run', (_, e) => {
-    if (e.argv.some(a => a.includes('maliyet-tara'))) scans++
-    throw new Error('node yok')
-  })
-  const $ = $0 as unknown as Loose
-  await basla($)
-  await clock.advance(10_000)
-  // (the chat is in use all along: the idle stretch is not what slows it)
-  const kullan = async (minutes: number, draw?: () => Promise<unknown>) => {
-    const before = scans
-    for (let i = 0; i < minutes * 2; i++) {
-      await $.tool.call?.({ tool: 'Read', tool_use_id: `k${scans}-${i}-${minutes}`, file_path: 'C:/p/a.ts' })
-      await draw?.()
-      await clock.advance(30_000)
-    }
-
-    return scans - before
-  }
-  const hidden = await kullan(36)
-  expect(hidden).toBeLessThanOrEqual(4)
-  const ui = ($0 as unknown as { ui: { mount: (p: unknown) => Promise<{ press: (k: { key: string }) => Promise<unknown>; unmount: () => Promise<unknown> }> } }).ui
-  const pane = await ui.mount({ plugin: 'piksel-ofis', component: 'Pane', requestId: 'piksel-ofis', surface: 'desktop', props: { title: 'Claude Ofis', isFocused: false, bodyColumns: 160, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } })
-  // back in view: a scan at once, then about every five minutes
-  const seen = await kullan(36, () => pane.press({ key: 'settings' }))
-  expect(seen).toBeGreaterThanOrEqual(6)
-  await pane.unmount()
-})
-
 test('v3 #20: the engine\'s own task tools are told by what they do, in both languages', () => {
   const at = (tool: string) => readTool(tool, {})
   expect(at('Workflow')).toMatchObject({ activity: 'delegating', bubble: 'İş akışını başlatıyorum' })

@@ -5,7 +5,6 @@
 
 export type Price = { in: number; w5: number; w1: number; r: number; out: number }
 
-export const PRICE_SOURCE = 'platform.claude.com/docs/en/about-claude/pricing'
 export const PRICE_DATE = '2026-12-22'
 
 const P = (inp: number, w5: number, w1: number, r: number, out: number): Price => ({ in: inp, w5, w1, r, out })

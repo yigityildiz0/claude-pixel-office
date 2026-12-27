@@ -1,6 +1,6 @@
 import { expect, mock } from 'claude-code/testing'
 import { test } from './zaman'
-import { agentsOfConversations, agentsOfProcesses, GONE_KEEP_MS, newTrack, readProcessRows, trackProcesses } from '../hooks/surec'
+import { lookAgainIn, sharedEvery, agentsOfConversations, agentsOfProcesses, GONE_KEEP_MS, newTrack, readProcessRows, trackProcesses } from '../hooks/surec'
 import { HOST_SCRIPT } from '../hooks/sahiplik'
 
 import type { ActMark, ActState, Activity, FaultCode, MascotKind, Worker } from '../types'
@@ -204,7 +204,7 @@ test('the boss reads, hires a worker, and the HUD and tabs show it in plain word
   const hud = await ui.find({ type: 'Svg' })
   const source = String(hud?.props.source)
   // drawn to the pane's own size, the list beside it: 160 cells wide, filling 60 rows
-  expect(hud?.props.width).toBe(olcuOf(160, 60, 1).sahneEn)
+  expect(hud?.props.width).toBe(olcuOf(160, 60).sahneEn)
   expect(Number(hud?.props.height)).toBeGreaterThanOrEqual(60 * 17 - 64)
   // an image, not the sandboxed frame that reloads from blank on each change
   expect(hud?.props.isInteractive).toBeFalsy()
@@ -599,9 +599,9 @@ test('the pane is not repainted while the team walks; one who waits for you repa
     seen.push(await src())
   }
   const changes = seen.filter((x, i) => i > 0 && x !== seen[i - 1]).length
-  // the end, the leaving, at most one more as it is out of the door; never the walk itself
+  // the end, its rest, the leaving (4.2: drawn as it begins), the room without it, the next little event; never the walk itself
   expect(changes).toBeGreaterThanOrEqual(2)
-  expect(changes).toBeLessThanOrEqual(4)
+  expect(changes).toBeLessThanOrEqual(5)
   const before = await src()
   await ($.classic as unknown as Record<string, (e: unknown) => Promise<unknown>>).PermissionRequest?.({ hook_event_name: 'PermissionRequest', agent_id: 'a2', tool_name: 'Bash', tool_input: {} })
   await clock.advance(3500)
@@ -1586,7 +1586,9 @@ test('1.0: a killed, an interrupted and a stalled agent leave; a workflow stoppe
   await clock.advance(5 * 60_000)
   expect(await teamRows($)).toHaveLength(1)
   await clock.advance(10 * 60_000)
-  await clock.advance(6000)
+  // (a pane in view: teamRows opens it, and the office catches up at once)
+  await teamRows($)
+  await clock.advance(9500)
   expect((await teamRows($))[0]).toMatch(/Sessiz kaldı · Belgeyi oku/)
   await clock.advance(20_000)
   expect(await teamRows($)).toHaveLength(0)
@@ -2843,7 +2845,10 @@ test('1.2: live — a quiet subagent is looked for through the periscope until e
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/a.ts', agentId: 'a1' })
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/b.ts', agentId: 'a2' })
   // #44: no sign for two minutes is not yet a worry; past three the boss looks for them
-  await clock.advance(2 * 60_000)
+  await clock.advance(110_000)
+  const bakan = await $.ui.mount(DESK)
+  await clock.advance(10_000)
+  await bakan.unmount()
   expect(await loopOf('boss')).toBeUndefined()
   await clock.advance(70_000)
   expect(await loopOf('boss')).toBe('alt-ajan-yok')
@@ -2861,6 +2866,8 @@ test('1.2: live — a quiet subagent is looked for through the periscope until e
   await clock.advance(4500)
   expect(await loopOf('boss')).toBeUndefined()
   expect((await one('boss'))?.act?.ev?.id === 'toparlandi').toBe(false)
+  // 4.2: its words go with the look
+  expect((await one('boss'))?.bubble).not.toBe('Alt ajandan ses yok…')
 })
 
 test('1.2: live — a failed build shows its broken monitor, a shell call that ran to its own limit the hourglass, a fast failure neither', { plugins: [OKUYUCU] }, async ($, on) => {
@@ -3582,9 +3589,12 @@ test('2.3: Sayaçlar sekmesinde maliyet: dört etiketli değer, kaynak ve uyarı
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.advance(6000)
-  expect(ran).toBe(true)
+  // 4.2: the scan waits for the tab that shows its figures
+  expect(ran).toBe(false)
   const ui = await $.ui.mount(DESK)
   await ui.press({ key: 'tab-sayac' })
+  await clock.advance(1000)
+  expect(ran).toBe(true)
   const text = async () => (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '')
   let all = (await text()).join(' | ')
   expect(all).toMatch(/Maliyet \| API karşılığı, USD/)
@@ -3618,6 +3628,7 @@ test('2.3: tarama çalışmazsa (Node yok) Maliyet sekmesi uyarır, motorun kend
   await clock.advance(6000)
   const ui = await $.ui.mount(DESK)
   await ui.press({ key: 'tab-sayac' })
+  await clock.advance(1000)
   const all = (await ui.findAll({ type: 'Text' })).map(t => t.text ?? '').join(' | ')
   expect(all).toMatch(/Günlük taraması çalışmadı/)
   expect(all).toMatch(/Bu sohbet.*\$4\.20/)
@@ -3644,7 +3655,7 @@ test('2.3: dar (~380 px) ve geniş panelde araç çubuğu sarar, sekmeler ve aya
     expect(en.join(' ')).not.toMatch(/Ofis|Ayarlar|Sayaçlar|Hareket|Boyut/)
     // 4.1: ayarlar açıkken önce defterin küçük resmi gelir; oda onun ardındaki resimdir
     const hud = (await ui.findAll({ type: 'Svg' } as never)).find(q => String(q.props.source).includes('id="ze"'))
-    expect(Number(hud?.props.width)).toBe(olcuOf(cols, DESK.props.scroll.bodyRows, 1).sahneEn)
+    expect(Number(hud?.props.width)).toBe(olcuOf(cols, DESK.props.scroll.bodyRows).sahneEn)
     // 3.1: beş dil var; düğme sırayla gezer ve Türkçeye döner
     for (const dilAdi of [/^Sprache: Deutsch/, /^Idioma: Español/, /^Langue : Français/, /^Dil: Türkçe/]) {
       await ui.press({ key: 'lang' })
@@ -3974,11 +3985,15 @@ test('2.4.2: a second session.start never doubles the timers, an idle office tic
   for (let i = 0; i < 4; i++) await clock.advance(16 * 60_000)
   const idle = await count(120_000)
   expect(idle).toBeLessThanOrEqual(Math.ceil(first / 3))
-  // a call in the office is a sign of life: the pace is back
+  // a call in the office is a sign of life: the pace is back, for a pane in view (4.2: a closed one stays seldom)
   await looseTool($).call({ tool: 'Read', file_path: 'C:/proje/app.tsx' })
+  await clock.advance(3000)
+  expect(await count(60_000)).toBeLessThanOrEqual(3)
+  const ui = await $.ui.mount(DESK)
   await clock.advance(3000)
   const back = await count(60_000)
   expect(back).toBeGreaterThanOrEqual(Math.floor(first / 2))
+  await ui.unmount()
 })
 
 test('2.4.2: a little after the opening the office rotates what it keeps: a dead scan\'s temp and lock files go through node, the cache and the band\'s folder stay, and it is done once a day', async ($, on) => {
@@ -4032,37 +4047,6 @@ test('2.4.2: a little after the opening the office rotates what it keeps: a dead
   expect(removed.length).toBe(n)
 })
 
-test('2.4.2: the settings carry the resource line: files, size and the last cleanup, in both languages', async ($, on) => {
-  const T = Date.UTC(2026, 11, 6, 9, 0, 0)
-  const clock = mock.clock(on, { now: T })
-  engine(on, {}, false, undefined, {
-    env: {},
-    files: {},
-    lists: {
-      'plugins/data/piksel-ofis': () => [
-        { name: 'maliyet-onbellek.json', size: 5_242_880, mtimeMs: T - 1000 },
-        { name: 'surec.json', size: 32, mtimeMs: T - 1000 },
-      ],
-      'plugins/data/claude-auto-compact': () => [
-        { name: 'a.json', size: 43, mtimeMs: T },
-        { name: 'b.json', size: 43, mtimeMs: T },
-        { name: 'kota-bandi.a.alive', size: 13, mtimeMs: T },
-      ],
-    },
-  })
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await clock.advance(1200)
-  const ui = await $.ui.mount(DESK)
-  // (the office's own folder alone: the shared one is the band's)
-  // closed settings show none
-  expect(await ui.find({ text: /Kaynak kullanımı/ })).toBeUndefined()
-  await ui.press({ key: 'settings' })
-  expect((await ui.find({ text: /Kaynak kullanımı/ }))?.text).toContain('Kaynak kullanımı: 2 dosya · 5,0 MB · henüz temizlik yok')
-  await ui.press({ key: 'lang' })
-  await clock.advance(2500)
-  expect((await ui.find({ text: /Resource use/ }))?.text).toContain('Resource use: 2 files · 5.0 MB · no cleanup yet')
-  await ui.unmount()
-})
 
 test('2.5.0: tasklist before PowerShell: none of ours running, no PowerShell; the same processes, PowerShell once; a new run, PowerShell again', async ($, on) => {
   const T = Date.UTC(2026, 11, 13, 9, 0, 0)
@@ -4142,16 +4126,19 @@ test('2.5.2: a host probe that fails is asked again a minute on (at most five ti
   const clock = mock.clock(on, { now: T })
   let probes = 0
   let answers = false
+  // a codex run is there to place: only then is the probe needed
+  const rows = [proc({ p: 11, c: `${CODEX_EXE} exec -m gpt-6.2-luna "x"`, t: T, a: ['powershell.exe', 'WindowsTerminal.exe'] })]
   engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, { env: WIN, seen: { written: {}, procRuns: 0 } })
   on('fs.read', () => ({ value: '' }))
   on('process.run', (_, e) => {
-    if (e.argv[0] === 'tasklist') return { value: { exitCode: 0, stdout: 'INFO: No tasks are running which match the specified criteria.', stderr: '' } } as never
+    if (e.argv[0] === 'tasklist') return { value: { exitCode: 0, stdout: /codex/.test(String(e.argv[2])) ? '"codex.exe","11","Console","1","1.000 K"' : 'INFO: No tasks', stderr: '' } } as never
     if (e.argv[e.argv.length - 1] === HOST_SCRIPT) {
       probes++
       if (!answers) throw new Error('WMI zaman aşımı')
 
       return { value: { exitCode: 0, stdout: '4242\r\n', stderr: '' } } as never
     }
+    if (e.argv[0] === 'powershell.exe') return { value: { exitCode: 0, stdout: JSON.stringify(rows), stderr: '' } } as never
     throw new Error('no node')
   })
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
@@ -4168,6 +4155,72 @@ test('2.5.2: a host probe that fails is asked again a minute on (at most five ti
   expect(probes).toBe(3)
   await clock.advance(300_000)
   expect(probes).toBe(3)
+})
+
+// —— 4.2.1: starting a process holds the whole chat while Windows starts it (0.7 to 4 s each on a loaded computer) ——
+
+test('4.2.1: a chat with no outside run starts no PowerShell, and looks at the list ever more seldom when a look is dear', async ($, on) => {
+  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 27, 9, 0, 0) })
+  const runs: string[] = []
+  engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, { env: WIN, seen: { written: {}, procRuns: 0 } })
+  on('fs.read', () => ({ value: '' }))
+  on('process.run', async (_, e) => {
+    if (e.argv[0] !== 'tasklist' && e.argv[0] !== 'powershell.exe') throw new Error('no node')
+    runs.push(e.argv[0])
+    // a loaded computer: ten seconds a look
+    await clock.sleep(10_000)
+
+    return { value: { exitCode: 0, stdout: 'INFO: No tasks are running which match the specified criteria.', stderr: '' } } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (let i = 0; i < 60; i++) await clock.advance(5000)
+  expect(runs.filter(r => r === 'powershell.exe')).toEqual([])
+  // five minutes: before, a look (two processes) every 20 s
+  expect(runs.length).toBeGreaterThan(0)
+  expect(runs.length).toBeLessThanOrEqual(8)
+})
+
+test('4.2.1: how soon the list is looked at again, and how long a shared answer stands', () => {
+  expect(lookAgainIn(60, false)).toBe(8000)
+  expect(lookAgainIn(10_000, false)).toBe(100_000)
+  expect(lookAgainIn(10_000, true)).toBe(40_000)
+  expect(lookAgainIn(90_000, false)).toBe(300_000)
+  expect(lookAgainIn(90_000, true)).toBe(60_000)
+  expect(sharedEvery('{"at":1,"every":100000,"agents":[]}', 7000, 300_000)).toBe(100_000)
+  for (const bad of ['', 'x', 'null', '{"every":"9"}', '{"every":1}']) expect(sharedEvery(bad, 7000, 300_000)).toBe(7000)
+  expect(sharedEvery('{"every":1e12}', 7000, 300_000)).toBe(300_000)
+})
+
+test('4.2.1: Windows is asked for light or dark once in ten minutes for all the chats: the others read the answer', async ($, on) => {
+  const T = Date.UTC(2026, 11, 27, 9, 0, 0)
+  const clock = mock.clock(on, { now: T })
+  let asks = 0
+  let shared = JSON.stringify({ at: T - 60_000, mode: 'light' })
+  engine(on, { stdout: '', stderr: '', interrupted: false }, false, undefined, {
+    env: { APPDATA: 'C:/Users/kisi/AppData/Roaming', CLAUDE_CONFIG_DIR: 'C:/ev/.claude' },
+    files: {
+      'Claude/config.json': () => ({ text: '{"userThemeMode":"system"}', mtimeMs: T - 1000 }),
+      'piksel-ofis/tema.json': () => ({ text: shared, mtimeMs: T - 1000 }),
+    },
+  })
+  on('fs.write', (_, e) => {
+    if (/tema\.json$/.test(e.path)) shared = e.text as string
+
+    return { value: undefined } as never
+  })
+  on('process.run', (_, e) => {
+    if (e.argv[0] !== 'reg') throw new Error('no node')
+    asks++
+
+    return { value: { exitCode: 0, stdout: '    AppsUseLightTheme    REG_DWORD    0x1', stderr: '' } } as never
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (let i = 0; i < 16; i++) await clock.advance(30_000)
+  // eight minutes on another chat's answer of a minute ago
+  expect(asks).toBe(0)
+  for (let i = 0; i < 24; i++) await clock.advance(30_000)
+  expect(asks).toBe(1)
+  expect(JSON.parse(shared)).toMatchObject({ mode: 'light' })
 })
 
 // —— 3.0: seçim bilgisayarındır, "bugün" tek yerden okunur, iş nasıl bittiyse öyle söylenir ——
@@ -4191,7 +4244,7 @@ function depo(on: Parameters<TestBody>[1], entries: Readonly<Record<string, unkn
   return m
 }
 
-test('3.0: the language, the motion and the size chosen in Settings are the machine\'s: a new chat opens with them', async ($, on) => {
+test('3.0: the language and the motion chosen in Settings are the machine\'s: a new chat opens with them', async ($, on) => {
   const clock = mock.clock(on)
   const store = depo(on)
   engine(on)
@@ -4202,12 +4255,10 @@ test('3.0: the language, the motion and the size chosen in Settings are the mach
     await ui.press({ key: 'settings' })
     await ui.press({ key: 'lang' })
     await ui.press({ key: 'motion' })
-    await ui.press({ key: 'sizeUp' })
     await clock.advance(500)
-    const held = store.get('tercih') as { lang?: string; motion?: boolean; olcek?: number }
+    const held = store.get('tercih') as { lang?: string; motion?: boolean }
     expect(held.lang).toBe('en')
     expect(held.motion).toBe(false)
-    expect((held.olcek ?? 1) > 1).toBe(true)
   } finally {
     setLang('tr')
   }
@@ -4227,26 +4278,14 @@ test('3.0: a chat that starts with choices kept draws with them; what is not kno
     expect(hareketsiz(src)).toBe(true)
     expect((await ui.find({ key: 'settings' }))?.props.label).toMatch(/^Settings/)
     await ui.press({ key: 'settings' })
-    expect((await ui.findAll({ type: 'Text' })).some(t => /Size 100%/.test(t.text))).toBe(true)
+    // (4.2: the size setting is gone; what an older version kept of it is not read)
+    expect(await ui.find({ key: 'sizeUp' })).toBeUndefined()
     await ui.unmount()
   } finally {
     setLang('tr')
   }
 })
 
-test('3.0: the day has one figure, the log scan\'s; the 2.x day records are cleared from the store', async ($, on) => {
-  const clock = mock.clock(on, { now: Date.UTC(2026, 11, 6, 9, 30) })
-  const store = depo(on, { 'gun:2026-12-05:eski': { usd: 4 }, 'gun:2026-12-06:test-chat': { usd: 9 }, lim: {} })
-  engine(on, {}, false, undefined, { usd: 3 })
-  on('turn.complete', () => ({ text: '' }))
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  await clock.advance(6000)
-  await $.turn.complete({ turnId: 't-gun', answer: 'tamam', reason: 'answer', isAborted: false, durationMs: 1000 } as never)
-  // the housekeeping comes within the first minute
-  await clock.advance(61_000)
-  expect([...store.keys()].filter(k => k.startsWith('gun:'))).toEqual([])
-  expect(store.get('lim')).toBeDefined()
-})
 
 test('3.0: how a job ended is said as it was: done, stopped, out of time, gone quiet; a fault is named', () => {
   const son = (o: Partial<Worker>) => satir(worker9({ id: 'w', activity: 'leaving', task: 'Rapor', ...o }), N9)

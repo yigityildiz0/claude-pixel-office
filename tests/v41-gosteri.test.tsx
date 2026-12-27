@@ -13,7 +13,7 @@ test('B1: komutun yanına yazılan: sayı, dur, sınır ve tanınmayan söz', ()
   expect(komutOf('   ')).toEqual({ tur: 'ac' })
   expect(komutOf('demo')).toEqual({ tur: 'basla', n: 12 })
   expect(komutOf(' DEMO  40 ')).toEqual({ tur: 'basla', n: 40 })
-  expect(komutOf('demo 0')).toEqual({ tur: 'basla', n: 0 })
+  expect(komutOf('demo 0')).toEqual({ tur: 'yardim' })
   expect(komutOf('demo 99999')).toEqual({ tur: 'basla', n: EN_COK })
   for (const s of ['demo dur', 'demo stop', 'gösteri bitir']) expect(komutOf(s)).toEqual({ tur: 'dur' })
   for (const s of ['demo -5', 'demo 3.5', 'demo kırk', 'merhaba', 'demo 4 5']) expect(komutOf(s)).toEqual({ tur: 'yardim' })
@@ -84,9 +84,14 @@ test('B1: /ofis demo odayı doldurur, her sekmede gerçek olmadığını yazar; 
   const kisiSay = async (): Promise<number> => (await ui.findAll({ type: 'Button' })).filter(b => String(b.key ?? '').startsWith('dokun-kisi:gosteri-')).length
   const yazi = async (): Promise<string> => metin(await ui.findAll({ type: 'Text' }))
   expect(await yazi()).not.toMatch(/Gösteri, gerçek değil/)
+  expect(await yazi()).toContain('Şu an çalışan yok.')
   expect((await kos('demo 9')).text ?? '').toMatch(/9 uydurma ajan.*Token harcamaz/)
   await clock.advance(20_000)
   expect(await yazi()).toMatch(/Gösteri, gerçek değil/)
+  // özet "çalışıyor" derken düğmenin yanında "çalışan yok" yazmaz
+  expect(await yazi()).toContain('çalışıyor')
+  expect(await yazi()).not.toContain('Şu an çalışan yok.')
+  expect(await yazi()).toContain('Gösteride kapalı')
   expect(await kisiSay()).toBeGreaterThanOrEqual(6)
   // çalışanların kaydında yalnız patron durur
   const okunan = JSON.parse((await ($ as unknown as Kos).command.run({ command: 'oku-workers' })).text ?? 'null') as Worker[] | { value: Worker[] }

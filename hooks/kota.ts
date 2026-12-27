@@ -112,14 +112,3 @@ export function planSekli(limits: readonly LimitReading[] | undefined): PlanSekl
 
 /** Bütün modelleri bağlayan pencereler (kilit, yorgunluk): 5 saat (varsa) ve haftalık. */
 export const genelPencereler = (p: PlanSekli): LimitReading[] => [p.five, p.week].filter((l): l is LimitReading => l !== undefined)
-
-/**
- * Model dışı alt sayaçlar (uygulama, ortak çalışma, ek kullanım…): adı tek parça bir model adı gibi
- * okunmayan ya da bu sözcüklerden biri olan sayaç bir modelin değildir. Liste model adı tutmaz; yalnız
- * bir modelin adı OLAMAYACAK genel sözcükleri ayıklar.
- */
-const MODEL_DISI = /^(?:oauth|apps?|api|cowork|extra|credits?|usage|spend|cost|code|web|desktop|mobile|team|org|all)$/
-
-/** 'fable' → model sayacı; 'oauth_apps' → değil. */
-export const modelSayaciMi = (alt: string): boolean => /^[a-z]+(?:_?\d+(?:_\d+)*)?$/.test(alt) && !MODEL_DISI.test(alt.replace(/_?\d.*$/, ''))
-

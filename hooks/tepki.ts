@@ -8,7 +8,7 @@ import { sec } from './dil'
 import { DURUM } from './durum'
 import { durumOf } from './kisi'
 import { FILM_MS, type OzelAn, ozelAn } from './esya-hareket'
-import { ESYA_SOZU, HAVALI, ISTIFA, KIRBAC_SOZU, OZEL_SOZ, PES, type Ruh, SOZ, type Soz, TACIM, TUR_SOZU } from './sozler'
+import { ESYA_KIRBAC, ESYA_ORTAK, ESYA_SOZU, HAVALI, ISTIFA, KIRBAC_SOZU, OZEL_SOZ, PES, type Ruh, SOZ, type Soz, TACIM, TUR_SOZU } from './sozler'
 
 const tepkiA = atom({ plugin: 'piksel-ofis', key: 'tepki' } as const, DURUM.tepki.ilk, DURUM.tepki.sekil)
 
@@ -71,11 +71,11 @@ export const havali = (d: Pick<Dokunma, 'hedef' | 'n'>): boolean => d.hedef.star
 export const kendiSozu = (s: Soz, tur: TurAdi): boolean => s === TUR_SOZU[tur]
 export const esyaSozu = (d: Dokunma): readonly string[] => {
   const ad = d.hedef.slice(5).split('#')[0] as EsyaAdi
-  const l = ESYA_SOZU[ad]
+  const l: readonly (typeof ESYA_ORTAK)[number][] = d.tur === 'kirbac' ? [ESYA_KIRBAC[ad]!, ...ESYA_ORTAK] : ESYA_SOZU[ad]
   const o: OzelAn | undefined = ozelAn(ad, d.n)
   const b = havali(d) ? HAVALI : o ? OZEL_SOZ[o] : l[d.no % l.length]
 
-  return b ? [sec(...(b as [string, string, string, string, string]))] : []
+  return b ? [sec(...b)] : []
 }
 
 /** Dokunulunca: durum yazılır, süresi dolunca kendiliğinden kalkar. */

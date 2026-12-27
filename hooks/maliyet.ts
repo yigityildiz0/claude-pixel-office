@@ -69,6 +69,20 @@ export function parseScan(text: string): Scan | undefined {
   }
 }
 
+/** Another chat's scan (the scanner's own output) when it is at most `maxAgeMs` old, counts the same day, week and month, and read this chat's logs too. */
+export function sharedScan(text: string, b: { day: number; week: number; month: number }, session: string, now: number, maxAgeMs: number): Scan | undefined {
+  try {
+    const o = JSON.parse(text) as { at?: number; bas?: unknown; sohbetler?: Record<string, unknown>; kismi?: true }
+    // (a scan its time budget cut short is nobody's answer but its own)
+    if (o.kismi || typeof o.at !== 'number' || now - o.at > maxAgeMs || o.at - now > 60_000 || JSON.stringify(o.bas) !== JSON.stringify([b.day, b.week, b.month])) return undefined
+    const sohbet = o.sohbetler?.[session]
+
+    return sohbet ? parseScan(JSON.stringify({ ...o, sohbet })) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** A bucket's cost in USD; `estimated` when a model's version is not in the price table yet, `unknown` the tokens with no price at all. */
 export function usdOf(b: Bucket): { usd: number; estimated: boolean; unknown: number } {
   let usd = 0

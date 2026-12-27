@@ -181,7 +181,7 @@ test('D5: emoji, Japonca, Arapça ve denetim karakterli adlar resmi bozmaz, levh
 
 test('D6: panel boyu tanımsız, sıfır ya da sayı değilken de resim çizilir', () => {
   for (const [a, b] of [[undefined, undefined], [0, 0], [NaN, NaN], [-5, 12], [30, undefined]] as Array<[number, number]>) {
-    const o = olcuOf(a, b, 1)
+    const o = olcuOf(a, b)
     const h = hudSvg(girdi(ekip(3), { width: o.sahneEn, fill: o.sahneBoy }))
     expect(Number.isFinite(o.en) && Number.isFinite(h.width) && Number.isFinite(h.height), `${a}x${b}`).toBe(true)
     expect(/NaN|undefined|Infinity/.test(h.svg), `${a}x${b}`).toBe(false)
@@ -269,10 +269,10 @@ test('D13: pencere, saat, çizelge, gün ve hafta sınırı bilgisayarın saat d
   expect(istanbul(N).h).toBe(new Date(N).getHours())
 })
 
-test('D14: yayın kadrosunda kullanıcı hiçbir yerde HARICI ya da Clawd okumaz; yerel kadroda adlar bugünküdür', () => {
+test('D14: yayın kadrosunda kullanıcı hiçbir yerde HARICI okumaz; yerel kadroda adlar bugünküdür', () => {
   const yayin = MASKOTLAR === GENEL
-  expect([OZEL_AD.kisa, OZEL_AD.uzun, OZEL_AD.yaratik]).toEqual(yayin ? ['Diğer', 'Diğer', 'tilki'] : ['Harici', 'HARICI', 'Clawd'])
-  expect([GENEL_AD.kisa, GENEL_AD.uzun, GENEL_AD.yaratik]).toEqual(['Diğer', 'Diğer', 'tilki'])
+  expect([OZEL_AD.kisa, OZEL_AD.uzun, OZEL_AD.yaratik]).toEqual(yayin ? ['Diğer', 'Diğer', 'Clawd'] : ['Harici', 'HARICI', 'Clawd'])
+  expect([GENEL_AD.kisa, GENEL_AD.uzun, GENEL_AD.yaratik]).toEqual(['Diğer', 'Diğer', 'Clawd'])
   const dis = (o: Partial<Worker>): Worker => { const w = kur({ kind: 'external', via: 'harici', joinedAt: N - SAAT, ...o }); return { ...w, name: disAd(w), title: disAd(w) } }
   const w = [...ekip(1), dis({ id: 'e1', n: 1, model: 'glm-5.3' }), dis({ id: 'e2', n: 2, model: undefined }), dis({ id: 'e3', n: 3, model: 'harici' })]
   const arac = readTool('Bash', { command: 'codex exec -p harici -m glm-5.3 "x"', description: 'Ara' })
@@ -282,7 +282,7 @@ test('D14: yayın kadrosunda kullanıcı hiçbir yerde HARICI ya da Clawd okumaz
       setLang(d)
       const h = hudSvg(girdi(w))
       const metin = [h.alt, ...h.yazilar.map(y => y.s), ...w.flatMap(q => [adOf(q), modelOf(q), satir(q, N), kisaSoz(q, N)]), ...Object.values(MASCOT_INFO).flatMap(q => [q.label, q.family, q.creature]), ...Object.values(MASKOTLAR).map(q => q.ad)].join('\n')
-      if (yayin) expect(metin, d).not.toMatch(/harici|clawd/i)
+      if (yayin) expect(metin, d).not.toMatch(/harici/i)
       else expect(metin, d).toMatch(/HARICI[^]*Clawd/)
       if (yayin && d !== 'tr') expect([adOf(w[2]!), modelOf(w[3]!), satir(w[0]!, N), h.alt].join('\n'), d).not.toMatch(/Diğer|koşuldu/)
       if (d !== 'tr') expect(satir(w[0]!, N), d).not.toContain('koşuldu')

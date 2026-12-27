@@ -12,7 +12,6 @@ import {
   capMap,
   capRecord,
   capSet,
-  healthLine,
   isSweepable,
   makeBudget,
   makeGate,
@@ -20,7 +19,6 @@ import {
   readCapped,
   removeFiles,
   resetRemoval,
-  sizeText,
   stretch,
   sweep,
   sweepIfDue,
@@ -288,16 +286,6 @@ test('disk: a folder with two rules keeps at most 60 beat files and 100 settings
   expect(names.every(n => n !== '.temizlik.json' && n !== 'canli-sohbet.json')).toBe(true)
   expect(names.filter(n => n.endsWith('.alive')).length).toBe(140)
 })
-test('disk: the health line says files, size and the last cleanup in Turkish and in English', () => {
-  expect(sizeText(0)).toBe('0 B')
-  expect(sizeText(1536)).toBe('1,5 KB')
-  expect(sizeText(5 * 1024 * 1024 + 104_858)).toBe('5,1 MB')
-  expect(sizeText(1536, 'en')).toBe('1.5 KB')
-  expect(healthLine({ files: 23, bytes: 4_700, removed: 0, freed: 0 }, 'tr', NOW)).toBe('Kaynak kullanımı: 23 dosya · 4,6 KB · henüz temizlik yok')
-  expect(healthLine({ files: 23, bytes: 4_700, lastAt: NOW - 2 * HOUR, removed: 12, freed: 2_048 }, 'tr', NOW)).toBe('Kaynak kullanımı: 23 dosya · 4,6 KB · son temizlik 2 sa önce (12 dosya, 2,0 KB silindi)')
-  expect(healthLine({ files: 1, bytes: 10, lastAt: NOW - 3 * DAY, removed: 0, freed: 0 }, 'en', NOW)).toBe('Resource use: 1 file · 10 B · last cleanup 3 d ago')
-})
-
 test('memory: a file is read only when it is small enough (one stat first, a big file is never read)', async () => {
   const { $, calls } = fakeEngine({ files: { 'C:/x/kucuk.json': '{"a":1}', 'C:/x/buyuk.json': '{}' }, sizes: { 'C:/x/kucuk.json': 20, 'C:/x/buyuk.json': 3_000_000 } })
   expect(await readCapped($, 'C:/x/kucuk.json', 1_000)).toBe('{"a":1}')

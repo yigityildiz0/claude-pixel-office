@@ -174,12 +174,12 @@ test('v3: hakkın gidişi iki dilde, yenilenme süresini ikinci kez söylemeden'
 })
 
 test('v3: panelin düzeni: içerik eni 640 ve 900 px kırılma noktaları; sahnenin boyu yalnız panelin boyuna bağlı', () => {
-  expect(olcuOf(40, 56, 1).duzen).toBe('dar')
-  expect(olcuOf(84, 56, 1).duzen).toBe('dar')
-  expect(olcuOf(85, 56, 1).duzen).toBe('orta')
-  expect(olcuOf(117, 56, 1).duzen).toBe('orta')
-  expect(olcuOf(118, 56, 1).duzen).toBe('genis')
-  const g = olcuOf(235, 56, 1)
+  expect(olcuOf(40, 56).duzen).toBe('dar')
+  expect(olcuOf(84, 56).duzen).toBe('dar')
+  expect(olcuOf(85, 56).duzen).toBe('orta')
+  expect(olcuOf(117, 56).duzen).toBe('orta')
+  expect(olcuOf(118, 56).duzen).toBe('genis')
+  const g = olcuOf(235, 56)
   expect(g.sahneEn + 42 * 8).toBe(g.en)
   // eski sekme adları
   expect(['ofis', 'ekip', 'akis', undefined].map(sekmeOf)).toEqual(['ofis', 'ofis', 'ofis', 'ofis'])

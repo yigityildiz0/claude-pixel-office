@@ -4,6 +4,7 @@ import { durumOf, kilitOf } from './kisi'
 import { paint } from './cizim'
 import { defteriYukle } from './defter'
 import { EN_COK, GOSTERI_MS, gercekVar, komutOf } from './gosteri'
+import { onar } from './kalici'
 import { loadTercih } from './tercih'
 import { combine } from './maliyet'
 import { PROFILE_DEFAULT } from './logic'
@@ -41,6 +42,8 @@ import {
   PROCESS_ARGV,
   readProcessRows,
   readSharedProcs,
+  sharedEvery,
+  lookAgainIn,
   TASKLIST_LOOKS,
   trackProcesses,
   watchedSig,
@@ -101,7 +104,7 @@ import {
   setBandPace,
 } from './logic'
 import type { Sample } from './logic'
-import { HOUR, MIN, capMap, capSet, healthLine, healthOf, makeGate, stretch, sweepIfDue, type Health, type SweepRule } from './kaynak'
+import { HOUR, MIN, capMap, capSet, makeGate, stretch, sweepIfDue, type SweepRule } from './kaynak'
 import {
   answerAll,
   anyAsk,
@@ -124,8 +127,8 @@ import {
   workView,
 } from './cagri'
 import { FORECAST_FILE, claudePctOf, readSharedFile } from './shared'
-import { L, getLang, tx, sec } from './dil'
-import { boundsOf, parseKadranCost, parseScan, type KadranCost } from './maliyet'
+import { L, tx, sec } from './dil'
+import { boundsOf, parseKadranCost, parseScan, sharedScan, type KadranCost } from './maliyet'
 
 const breakdownA = atom({ plugin: 'piksel-ofis', key: 'breakdown' } as const, DURUM.breakdown.ilk, DURUM.breakdown.sekil)
 const costsA = atom({ plugin: 'piksel-ofis', key: 'costs' } as const, DURUM.costs.ilk, DURUM.costs.sekil)
@@ -546,6 +549,9 @@ let themePath: string | null | undefined
 // the system's own light/dark (asked of the registry, seldom: only while the app follows the system)
 let sysTheme: { at: number; mode: 'light' | 'dark' } | undefined
 const SYS_THEME_MS = 60_000
+// the answer is every chat's: one of them asks Windows, the others read it from a small file (a process start holds the chat)
+const SYS_THEME_SHARE_MS = 10 * 60_000
+let sysThemeAsk: Promise<'light' | 'dark'> | undefined
 
 /** The desktop app's config.json: %APPDATA%\Claude, else the packaged app's %LOCALAPPDATA%\Claude-Data\<id>, else macOS. */
 async function themeFileOf($: $): Promise<string | null> {
@@ -572,15 +578,39 @@ async function themeFileOf($: $): Promise<string | null> {
   return themePath
 }
 
-/** Windows' "apps use light theme" (one `reg query`, at most once a minute); dark when it cannot be read. */
-async function systemTheme($: $, now: number): Promise<'light' | 'dark'> {
-  if (sysTheme && now - sysTheme.at < SYS_THEME_MS) return sysTheme.mode
+/** Windows' "apps use light theme" (one `reg query` in ten minutes for all the chats together); dark when it cannot be read. */
+function systemTheme($: $, now: number): Promise<'light' | 'dark'> {
+  if (sysTheme && now - sysTheme.at < SYS_THEME_MS) return Promise.resolve(sysTheme.mode)
+  // (asked twice at a start: one answer serves both)
+  sysThemeAsk ??= askSystemTheme($, now).finally(() => {
+    sysThemeAsk = undefined
+  })
+
+  return sysThemeAsk
+}
+
+async function askSystemTheme($: $, now: number): Promise<'light' | 'dark'> {
   let mode: 'light' | 'dark' = sysTheme?.mode ?? 'dark'
+  const dir = await claudeDir($).catch(() => undefined)
+  const file = dir ? `${dir}/plugins/data/piksel-ofis/tema.json` : undefined
+  if (file) {
+    try {
+      const v = JSON.parse(String(await $.fs.read(file))) as { at?: unknown; mode?: unknown } | null
+      if (typeof v?.at === 'number' && Math.abs(now - v.at) < SYS_THEME_SHARE_MS && (v.mode === 'light' || v.mode === 'dark')) {
+        sysTheme = { at: now, mode: v.mode }
+
+        return v.mode
+      }
+    } catch {
+      // no file yet, or half written: asked below
+    }
+  }
   try {
     const r = await $.process.run(['reg', 'query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'AppsUseLightTheme'], {
       timeoutMs: 5000,
     })
     if (r.exitCode === 0) mode = themeOfReg(r.stdout) ?? mode
+    if (file) await $.fs.write(file, JSON.stringify({ at: now, mode })).catch(() => undefined)
   } catch {
     // not Windows, or no reg: what it was
   }
@@ -621,13 +651,11 @@ async function syncTheme($: $): Promise<void> {
 const LIM_KEY = 'lim'
 type LimStore = Record<string, { reset?: string; s: Sample[] }>
 
-/** 2.x kept a second count of the day (`gun:<day>:<chat>`); the cost panel's own figure is the only one now, so its records go. */
-async function dropDayLedger($: $): Promise<void> {
-  for (const key of await $.store.keys()) if (key.startsWith('gun:')) await $.store.delete(key).catch(() => undefined)
-}
-
 // —— the cost panel: scripts/maliyet-tara.mjs (incremental, a child process, never the main loop) and Kadran's maliyet.json ——
-const COST_EVERY_MS = 180_000
+// a scan reads every chat's log (seconds of a core, ~190 MB): only while the Meters tab is in view, this seldom, and
+// one chat's answer serves the others through a small file
+const COST_EVERY_MS = 10 * MIN
+const COST_FILE = 'maliyet-sonuc.json'
 // the scan limits itself (its own time budget, a heap ceiling); the outer limit is only for one that hangs
 const COST_SCAN_BUDGET_MS = 150_000
 const COST_SCAN_MS = 240_000
@@ -670,7 +698,8 @@ async function readKadranCost($: $): Promise<KadranCost | undefined> {
 export async function syncCosts($: $, force = false): Promise<void> {
   if (costBusy) return
   const now = await $.clock.now()
-  if (!force && costAt > 0 && now - costAt < COST_EVERY_MS) return
+  // the clock may have been set back: a look from the future does not hold the next one off
+  if (!force && costAt > 0 && now >= costAt && now - costAt < COST_EVERY_MS) return
   costBusy = true
   costAt = now
   try {
@@ -680,9 +709,13 @@ export async function syncCosts($: $, force = false): Promise<void> {
     const usage = await read($, usageA)
     const weekResetsAt = usage.limits.find(l => l.kind === 'seven_day')?.resetsAt
     const b = boundsOf(now, weekResetsAt)
+    const file = dir && `${dir}/plugins/data/piksel-ofis/${COST_FILE}`
     let scan: ReturnType<typeof parseScan>
     let failed = false
-    if (dir) {
+    // another chat's scan of a moment ago, over the same day, week and month, that knows this chat too
+    if (file && !force) scan = sharedScan(String(await $.fs.read(file).catch(() => '')), b, sid, now, COST_EVERY_MS)
+    if (scan) costAt = Math.min(now, scan.at)
+    else if (dir) {
       await update($, costsA, c => ({ ...c, scanning: true }))
       try {
         const r = await $.process.run(
@@ -709,6 +742,7 @@ export async function syncCosts($: $, force = false): Promise<void> {
         )
         scan = r.exitCode === 0 ? parseScan(r.stdout) : undefined
         failed = scan === undefined
+        if (scan && file) await $.fs.write(file, r.stdout).catch(() => undefined)
       } catch {
         failed = true
       }
@@ -723,6 +757,16 @@ export async function syncCosts($: $, force = false): Promise<void> {
   } finally {
     costBusy = false
   }
+}
+
+/** 1: the reading is of a later window than the kept one, 0: of the same (within 10 minutes), -1: of an earlier one. */
+function resetDrift(kept: string | undefined, next: string | undefined): -1 | 0 | 1 {
+  if (kept === next) return 0
+  const [a, b] = [Date.parse(kept ?? ''), Date.parse(next ?? '')]
+  if (!Number.isFinite(b)) return Number.isFinite(a) ? -1 : 1
+  if (!Number.isFinite(a)) return 1
+
+  return Math.abs(b - a) <= 10 * MIN ? 0 : b > a ? 1 : -1
 }
 
 /** Adds this reading of each limit to the shared list; returns every limit's list. */
@@ -741,10 +785,14 @@ async function syncSamples($: $, limits: ReadonlyArray<{ kind: string; pct: numb
     let changed = false
     for (const l of limits) {
       const had = all[l.kind]
-      const fresh = !had || had.reset !== l.resetsAt
-      const before = fresh ? [] : had.s
+      const ileri = had ? resetDrift(had.reset, l.resetsAt) : 1
+      // a chat that has not heard yet (the last window's reset, or less than already read in this one) adds nothing:
+      // chats would write each other's figures back and forth
+      if (ileri < 0 || (had && ileri === 0 && l.pct < (had.s.at(-1)?.[1] ?? 0))) continue
+      const before = ileri > 0 ? [] : (had as LimStore[string]).s
       const s = withSample(before, now, l.pct)
-      if (fresh || s.length !== before.length) {
+      // (by its last reading: a full list keeps its length)
+      if (ileri > 0 || s.at(-1)?.[0] !== before.at(-1)?.[0]) {
         all[l.kind] = { reset: l.resetsAt, s }
         changed = true
       }
@@ -987,7 +1035,8 @@ function newsMark(list: readonly Worker[], now: number): string {
   const desks = list.map(w => {
     const d = durumOf(w, now)
 
-    return `${w.id}:${d === 'calisiyor' || d === 'bosta' ? '' : d}`
+    // (one who sets off for the door is news too: the walk is drawn as it begins, not half way)
+    return `${w.id}:${w.activity === 'leaving' ? 'gidiyor' : d === 'calisiyor' || d === 'bosta' ? '' : d}`
   })
 
   return `${desks.join(' ')}|${kilitOf(list, now)?.neden ?? ''}`
@@ -1576,6 +1625,9 @@ async function refreshShownBreakdown($: $, maxAgeMs = BREAKDOWN_FRESH_MS): Promi
   await refreshBreakdown($)
 }
 
+/** What the one who gave a silent helper its job says while it looks for it. */
+const LOOKOUT = 'Alt ajandan ses yok…'
+
 /** Keeps the team in step with the engine's own agent list, and walks finished workers out. */
 async function tick($: $): Promise<void> {
   // sekiz saniyedir süren yeni iş masayı değiştirir: çağrı gelmese de bakılır
@@ -1745,9 +1797,10 @@ async function tick($: $): Promise<void> {
       if (look.has(w.id) && !has) {
         // its own bubble only when nothing louder speaks (an approval it waits for keeps its words)
         const louder = (ACTS[activeLoop(w.act, at)?.id ?? '']?.prio ?? 0) > (ACTS['alt-ajan-yok']?.prio ?? 69)
-        return { ...w, ...(louder ? {} : { bubble: 'Alt ajandan ses yok…' }), act: applyLoop(w.act, { id: 'alt-ajan-yok', at }, at) }
+        return { ...w, ...(louder ? {} : { bubble: LOOKOUT }), act: applyLoop(w.act, { id: 'alt-ajan-yok', at }, at) }
       }
-      if (!look.has(w.id) && has) return { ...w, act: clearLoops(w.act, ['alt-ajan-yok'], at, false).state }
+      // (its words go with it: the helper spoke again or ended)
+      if (!look.has(w.id) && has) return { ...w, ...(w.bubble === LOOKOUT ? { bubble: '' } : {}), act: clearLoops(w.act, ['alt-ajan-yok'], at, false).state }
 
       return w
     })
@@ -2336,9 +2389,13 @@ let procBusy = false
 let procAt = 0
 let procGoodAt = 0
 let procFailUntil = 0
-// a slow look (a loaded machine) is not repeated sooner than twice its own time
+// (lookAgainIn: a dear look is spread out)
 let procEvery = PROC_EVERY_MS
 let procIsWin: boolean | undefined
+// this chat just started an outside run, or one waits to be placed: looked at now and at the quick pace for a little while
+let procHotUntil = 0
+const PROC_HOT_MS = 20_000
+const PROC_FAR_MS = 300_000
 // the watched processes PowerShell last read (tasklist's signature) and what it found in them
 let procSig: string | undefined
 let procSigRows: ProcRow[] | undefined
@@ -2371,7 +2428,8 @@ async function claimLook($: $, file: string, now: number): Promise<boolean> {
  */
 async function refreshProcesses($: $, now: number): Promise<void> {
   // (the process list is a PowerShell start: with nobody about it is looked at 2, 4 times less often, never less than every 32 s)
-  if (procBusy || now < procFailUntil || now - procAt < procEvery * Math.min(4, stretch(now - lastActiveAt))) return
+  const isHot = now < procHotUntil
+  if (procBusy || now < procFailUntil || now - procAt < (isHot ? PROC_EVERY_MS : procEvery * Math.min(4, stretch(now - lastActiveAt)))) return
   procBusy = true
   procAt = now
   try {
@@ -2379,7 +2437,8 @@ async function refreshProcesses($: $, now: number): Promise<void> {
     if (!procIsWin) return
     const dir = await claudeDir($)
     const file = dir ? `${dir}/plugins/data/piksel-ofis/surec.json` : undefined
-    const shared = file ? readSharedProcs(String((await $.fs.read(file).catch(() => '')) ?? ''), now, PROC_SHARE_MS) : undefined
+    const said = file ? String((await $.fs.read(file).catch(() => '')) ?? '') : ''
+    const shared = said ? readSharedProcs(said, now, isHot ? PROC_SHARE_MS : sharedEvery(said, PROC_SHARE_MS, PROC_FAR_MS)) : undefined
     let found = shared
     if (!found) {
       // one look at a time across every chat: a fresh claim in the shared file is another chat's look under way
@@ -2398,8 +2457,8 @@ async function refreshProcesses($: $, now: number): Promise<void> {
         procSigRows = rows
       }
       const at = await $.clock.now()
-      procEvery = Math.min(60_000, Math.max(PROC_EVERY_MS, (at - now) * 2))
-      if (file) await $.fs.write(file, JSON.stringify({ at, agents: found })).catch(() => undefined)
+      procEvery = lookAgainIn(at - now, found.length > 0)
+      if (file) await $.fs.write(file, JSON.stringify({ at, every: procEvery, agents: found })).catch(() => undefined)
     }
     procGoodAt = now
     procList = trackProcesses(procTrack, found, await $.clock.now())
@@ -2444,7 +2503,8 @@ function withCodexConfig(list: readonly CvAgent[]): CvAgent[] {
  * small files, read at most every couple of seconds).
  */
 async function refreshOwn($: $, now: number, isNeeded: boolean): Promise<void> {
-  if (!ownHostAsked && !ownHostBusy && now >= ownHostRetryAt) {
+  // (asked only once there is an outside run to place: the probe is a PowerShell start, and most chats never need it)
+  if (isNeeded && !ownHostAsked && !ownHostBusy && now >= ownHostRetryAt) {
     // asked again on a failure (a slow WMI, a timeout): one failed probe never leaves the office's lifetime to the book alone
     ownHostBusy = true
     ownHostTries++
@@ -2485,6 +2545,7 @@ async function noteOwnCall($: $, ext: { cli: string; profile?: string }): Promis
   if (!v) return
   const now = await $.clock.now()
   ownMine = pruneOwn(ownMine.concat({ v, t: now }), now)
+  procHotUntil = now + PROC_HOT_MS
   const dir = await ownDir($)
   if (dir) await saveOwn($, dir, await chatOf($), ownMine)
 }
@@ -2550,7 +2611,10 @@ async function pollCetvel($: $): Promise<void> {
   const whose = `${agents.map(a => (a.claimed ? `${a.id}:${a.host ?? 0}` : '')).join(',')}|${ownHost ?? 0}|${ownOthers.length}:${ownOthers[ownOthers.length - 1]?.t ?? 0}|${ownMine.length}`
   // a run waiting for a look to place it: the look is asked for now, and the agents are weighed again as the wait runs out
   const waiting = agents.some(a => unplaced(a, now))
-  if (waiting) procAt = 0
+  if (waiting) {
+    procAt = 0
+    procHotUntil = Math.max(procHotUntil, now + PROC_EVERY_MS)
+  }
   const sig = `${cvKadranFresh ? seq : -1}|${own.map(cvKey).join(';')}|${whose}|${waiting ? Math.floor(now / 4000) : ''}`
   if (sig === cvSig) return
   cvSig = sig
@@ -2573,14 +2637,32 @@ const LOOP_PERIODS = {
   cetvel: [2000, 1],
   paint: 1000,
   theme: [4000, 4],
-  costs: COST_EVERY_MS,
+  // (whether the Meters tab is open is asked this often; `syncCosts` keeps its own, longer time)
+  costs: [15_000, 1],
 } as const
 const gate = makeGate(LOOP_PERIODS)
+// nobody can see the pane: the team is told by its events, so the looks that only keep the picture true run this seldom
+const HIDDEN_PERIODS = { tick: 30_000, cetvel: 60_000, paint: 4000, theme: 5 * MIN } as const
+const hiddenGate = makeGate({ tick: [HIDDEN_PERIODS.tick, 2], cetvel: [HIDDEN_PERIODS.cetvel, 2], paint: [HIDDEN_PERIODS.paint, 8], theme: [HIDDEN_PERIODS.theme, 1] })
 let lastActiveAt = 0
 // when the pane was last drawn: a pane nobody has drawn for this long is taken for hidden (paint slows to a quarter)
+// (a chat that has just begun counts as seen: its pane is about to open)
 let paneSeenAt = 0
 const PANE_HIDDEN_MS = 120_000
-const isPaneHidden = (at: number): boolean => paneSeenAt === 0 || at - paneSeenAt > PANE_HIDDEN_MS
+// the engine's own word on it, asked now and then: an idle office is seldom drawn, yet in full view
+let paneShown = false
+let paneAskedAt = 0
+const PANE_ASK_MS = 10_000
+const isPaneHidden = (at: number): boolean => !paneShown && at - paneSeenAt > PANE_HIDDEN_MS
+async function askPane($: $, at: number): Promise<void> {
+  if (at >= paneAskedAt && at - paneAskedAt < PANE_ASK_MS) return
+  paneAskedAt = at
+  // (not shown says nothing by itself: how long ago it was drawn decides then)
+  paneShown = await $.ui
+    .panes()
+    .then(l => l.some(p => p.id === PANE && p.isPlaced && p.isShown))
+    .catch(() => false)
+}
 let loopTimers: Array<{ cancel: () => void }> = []
 let master: { cancel: () => void } | undefined
 let masterDueAt = 0
@@ -2633,13 +2715,15 @@ async function runMaster($: $, gen: number): Promise<void> {
   try {
     const at = await $.clock.now()
     const idle = at - lastActiveAt
-    // (the cost scan starts a node process over every chat's log: like the drawing, seldom for a pane nobody draws)
+    // (its answer serves the next wake)
+    void askPane($, at)
     const isHidden = isPaneHidden(at)
     for (const job of JOBS) {
-      if (!gate.due(job, at, idle, (job === 'paint' || job === 'costs') && isHidden)) continue
+      if (isHidden ? job === 'costs' || !hiddenGate.due(job, at, idle) : !gate.due(job, at, idle)) continue
+      if (job === 'costs' && (await read($, prefsA)).tab !== 'sayac') continue
       void Promise.resolve(runJob($, job)).catch(err => note($, `iş: ${job}`, err))
     }
-    wait = 1000 * Math.min(4, stretch(idle))
+    wait = 1000 * Math.min(4, isHidden ? 4 : stretch(idle))
     masterDueAt = at + wait
   } finally {
     if (gen === loopGen) armMaster($, wait, gen)
@@ -2724,33 +2808,19 @@ async function ownDir($: $): Promise<string | undefined> {
 async function housekeeping($: $): Promise<void> {
   const now = await $.clock.now()
   trimMemory()
-  await dropDayLedger($).catch(() => undefined)
   const dir = await ownDir($)
   if (dir) await sweepIfDue($, dir, OWN_RULES, now)
 }
 
-let healthCache: { at: number; lang: string; text: string } | undefined
-/** The settings' "Kaynak kullanımı" line: files and bytes in the folders the office writes to, and the last cleanup. */
-export async function resourceLine($: $, now: number): Promise<string> {
-  if (healthCache && healthCache.lang === getLang() && now - healthCache.at < 20_000) return healthCache.text
-  let text = ''
-  try {
-    const dir = await ownDir($)
-    const own: Health = (dir ? await healthOf($, [dir]) : undefined) ?? { files: 0, bytes: 0, removed: 0, freed: 0 }
-    text = healthLine(own, getLang(), now)
-  } catch {
-    text = ''
-  }
-  healthCache = { at: now, lang: getLang(), text }
-
-  return text
-}
-
-/** The pane is being drawn at `at`: true when nobody had drawn it for a while (the background was at its slow pace). */
-export function paneSeen(at: number): boolean {
+/** The pane is being drawn at `at`: true when nobody had drawn it for a while (the background was at its slow pace, and catches up at once). */
+export function paneSeen($: $, at: number): boolean {
   const wasHidden = isPaneHidden(at)
   paneSeenAt = at
-  if (wasHidden) gate.reset()
+  if (wasHidden) {
+    gate.reset()
+    hiddenGate.reset()
+    if (master) armMaster($, 50, loopGen)
+  }
 
   return wasHidden
 }
@@ -2795,7 +2865,7 @@ async function freshOffice($: $): Promise<void> {
   await update($, breakdownA, () => null)
   await update($, usageA, u => ({ ...u, ctxPct: undefined, ctxTokens: undefined, history: undefined, usd: undefined }))
   await update($, costsA, c => ({ ...c, chat: {} }))
-  void syncCosts($, true).catch(() => undefined)
+  costAt = 0
 }
 
 /** The desktop app's own language, from the settings file the theme is read from ('tr-TR'); asked only while none is chosen. */
@@ -2810,7 +2880,9 @@ async function uygulamaDili($: $): Promise<unknown> {
 export function algilama(on: On, options: Parameters<Register>[1]): void {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
-    // the language, the motion and the size chosen in any chat hold in this one
+    // the store's file first, if a write cut short broke it: nothing below could be read or kept
+    if ((await onar($, await $.clock.now()).catch(() => 'tamam')) === 'sonra') $.clock.after(5000, () => void $.clock.now().then(at => onar($, at)).catch(() => undefined))
+    // the language and the motion chosen in any chat hold in this one
     await loadTercih($, () => uygulamaDili($))
     await defteriYukle($).catch(() => undefined)
     // the same process under a new id: another conversation, with a team of its own
@@ -2832,11 +2904,12 @@ export function algilama(on: On, options: Parameters<Register>[1]): void {
         'Abre la oficina de Claude: quién hace qué, quién está atascado, quién te espera. Un mod dentro de Claude Code, no una app aparte. "demo 12" hace una demostración sin gastar tokens.',
         'Ouvre le bureau Claude : qui fait quoi, qui bloque, qui t’attend. Un mod dans Claude Code, pas une appli à part. "demo 12" lance une démo, sans dépenser de tokens.',
       ),
-      argumentHint: `[demo [0-${EN_COK}] | demo ${tx('dur', 'stop')}]`,
+      argumentHint: `[demo [1-${EN_COK}] | demo ${tx('dur', 'stop')}]`,
       // it only opens a pane: no need to wait for the turn to end
       immediate: true,
     })
     touch($, now)
+    paneSeenAt = now
     // every recurring job on one adaptive timer, made afresh (a second `session.start`, a /clear, never doubles them)
     startLoops($)
     $.clock.after(500, () => void pollCetvel($).catch(() => undefined))
@@ -2845,8 +2918,6 @@ export function algilama(on: On, options: Parameters<Register>[1]): void {
     await syncTheme($)
     // codex's own config: the model and effort of a `codex exec` run without -m
     void loadCodexCfg($).catch(() => undefined)
-    // the cost panel: a first look soon after the start, then seldom (the scan runs in a child process)
-    $.clock.after(4000, () => void syncCosts($, true).catch(() => undefined))
     // the daily rotation of what the office keeps on disk, a little after the opening
     $.clock.after(40_000 + Math.floor(Math.random() * 20_000), () => void housekeeping($).catch(() => undefined))
     const surfaces = await $.session.surfaces()

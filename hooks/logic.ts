@@ -813,13 +813,30 @@ export function dayKey(t: number): string {
   return yerel(t).toISOString().slice(0, 10)
 }
 
-/** Adds a reading, keeping the list short and only what moved (or every 5 minutes). */
+/** Bir pencerede saklanan en çok okuma. */
+const SAMPLES_MAX = 80
+/**
+ * Adds a reading, keeping only what moved (or one every 5 minutes). A full list lets go of the reading that is least
+ * missed: the closer its neighbours and the older it is, the sooner; so the last hours stay dense and the list still
+ * reaches back over the week.
+ */
 export function withSample(list: readonly Sample[] | undefined, t: number, pct: number): Sample[] {
   const all = (list ?? []).filter(([at]) => at < t)
   const last = all[all.length - 1]
   if (last && Math.abs(last[1] - pct) < 0.5 && t - last[0] < 5 * 60_000) return all.slice()
+  const out: Sample[] = [...all, [t, Math.round(pct * 10) / 10]]
+  while (out.length > SAMPLES_MAX) {
+    const at = (i: number): number => (out[i] as Sample)[0]
+    let least = 1
+    let gap = Infinity
+    for (let i = 1; i < out.length - 1; i++) {
+      const g = (at(i + 1) - at(i - 1)) / (t - at(i) + 3 * 3_600_000)
+      if (g < gap) { gap = g; least = i }
+    }
+    out.splice(least, 1)
+  }
 
-  return [...all, [t, Math.round(pct * 10) / 10] as Sample].slice(-80)
+  return out
 }
 
 export function level(pct: number | undefined): { color: string; word: string } {
@@ -1510,24 +1527,6 @@ export function resolveAddress(workers: readonly Worker[], to: string): string {
     by(w => w.id !== 'boss' && ((w.addr ?? []).some(a => a.toLowerCase() === short) || w.name.toLowerCase() === short)) ??
     ''
   )
-}
-
-// —— tiredness: the office slows as the plan's allowance runs low ——
-
-// —— 2.1 (#7): the pane's size correction (Ayarlar → Boyut) ——
-const SCALE_MIN = 0.7
-const SCALE_MAX = 1.3
-
-/** The pane's size correction as set (70–130 %, steps of 10); anything else is 100 %. */
-export function scaleOf(p: { olcek?: unknown }): number {
-  const v = typeof p.olcek === 'number' && Number.isFinite(p.olcek) ? p.olcek : 1
-
-  return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round(v * 10) / 10))
-}
-
-/** One step of the size correction up or down, within its range. */
-export function stepScale(cur: number, dir: 1 | -1): number {
-  return Math.min(SCALE_MAX, Math.max(SCALE_MIN, Math.round((cur + dir * 0.1) * 10) / 10))
 }
 
 // —— a desk's work in few words (at draw time: in the language on screen) ——

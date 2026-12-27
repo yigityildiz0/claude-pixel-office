@@ -797,9 +797,9 @@ export const pencere = (w: number, h: number, evre: string, tohum = 1): Izgara =
   for (let j = 0; j < ih; j++) kutu(g, x0, y0 + j, iw, 1, j < b1 ? '!' : j < b2 ? '"' : '$')
   if (evre === 'gece') {
     for (let i = 0; i < 7; i++) nokta(g, x0 + 1 + ((i * 11 + tohum * 5) % (iw - 2)), y0 + 1 + ((i * 7 + tohum) % Math.max(2, b2 - 2)), i % 3 ? 'n' : 'L')
-    if (tohum % 2) bas(g, x0 + iw - 9, y0 + 2, ['.LL..', 'LL...', 'LL...', 'LLL.L', '.LLL.'])
+    if (tohum % 2) bas(g, x0 + iw - 12, y0 + 2, ['.LL..', 'LL...', 'LL...', 'LLL.L', '.LLL.'])
   } else {
-    if (tohum % 2) bas(g, x0 + iw - 10, y0 + (evre === 'gunduz' ? 2 : b2 - 3), ['.LLL.', 'LLLLL', 'LLLLL', 'LLLLL', '.LLL.'], { harf: { L: evre === 'gunduz' ? 'L' : 'F' } })
+    if (tohum % 2) bas(g, x0 + iw - 12, y0 + (evre === 'gunduz' ? 2 : b2 - 3), ['.LLL.', 'LLLLL', 'LLLLL', 'LLLLL', '.LLL.'], { harf: { L: evre === 'gunduz' ? 'L' : 'F' } })
     bas(g, x0 + 3 + ((tohum * 5) % 6), y0 + 5, ['..%%%...', '%%%%%%%.', '.%%%%%%%'])
   }
   // karşı binalar ve ağaç tepeleri
@@ -814,6 +814,15 @@ export const pencere = (w: number, h: number, evre: string, tohum = 1): Izgara =
   }
   // kayıtlar
   kutu(g, x0 + Math.floor(iw / 2) - 1, y0, 2, ih, 'W'); kutu(g, x0, y0 + Math.floor(ih * 0.42), iw, 1, 'W')
+  // perde: iki yana toplanmış, altta bağlı
+  const ph = Math.round(ih * 0.8)
+  for (let j = 0; j < ph; j++) {
+    const e = j < ph * 0.35 ? 6 : j < ph * 0.6 ? 5 : j < ph * 0.75 ? 3 : 4
+    const bag = j === Math.floor(ph * 0.68)
+    kutu(g, x0, y0 + j, e, 1, bag ? 'y' : 'a'); kutu(g, x0 + iw - e, y0 + j, e, 1, bag ? 'y' : 'a')
+    if (!bag) { nokta(g, x0 + 2, y0 + j, 'A'); nokta(g, x0 + e - 1, y0 + j, 'A'); nokta(g, x0 + iw - 3, y0 + j, 'A'); nokta(g, x0 + iw - 1, y0 + j, 'A') }
+  }
+  kutu(g, 2, 2, w - 4, 1, '3')
   // denizlik
   kutu(g, 0, h - 4, w, 4, 'k'); kutu(g, 1, h - 3, w - 2, 1, 'W'); kutu(g, 1, h - 2, w - 2, 1, 'v')
   return g
@@ -978,6 +987,22 @@ k2wwwAAAAwwwUw3k
 k2UUUUUUUUUUUU3k
 k33333333333333k
 kkkkkkkkkkkkkkkk`)
+/** Duvarda asılı saksı: sarkan dallar. */
+export const sarmasik = (): Izgara => izgara(`
+......kk......
+.....k..k.....
+....k....k....
+..kkkkkkkkkk..
+..kaaaaaaAAk..
+..kaaaaaAAAk..
+.gGkaaaaAAkGh.
+gGG.kkkkkk.gGh
+.gGg.gG.gGh.Gh
+.G.Gh.Gg.Gh.g.
+gGh.G.hG.gG.Gh
+.G..gG.G..Gh.h
+.gG..G.gh..G..
+..h..h..h..h..`)
 export const duvarRafi = (): Izgara => izgara(`
 ..g.g...............kk...
 .gGgGg..kkk.kk.....kyyk..

@@ -19,7 +19,8 @@ export function komutOf(args: string | undefined): Komut {
   if (ikinci === undefined) return { tur: 'basla', n: VARSAYILAN }
   if (/^(dur|durdur|bitir|kapat|stop|off|end|stopp|parar|fin|arrêter|arreter)$/.test(ikinci)) return { tur: 'dur' }
 
-  return /^\d{1,6}$/.test(ikinci) ? { tur: 'basla', n: Math.min(EN_COK, Number(ikinci)) } : { tur: 'yardim' }
+  // sıfır kişilik gösteri olmaz: ne yazılacağını söyler
+  return /^\d{1,6}$/.test(ikinci) && Number(ikinci) > 0 ? { tur: 'basla', n: Math.min(EN_COK, Number(ikinci)) } : { tur: 'yardim' }
 }
 
 export const gosteriYazisi = (): string => sec('Gösteri, gerçek değil', 'Demo, not real', 'Vorführung, nicht echt', 'Demostración, no es real', 'Démo, rien de réel')

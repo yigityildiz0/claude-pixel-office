@@ -6,12 +6,12 @@
 //
 // Kullanım: node maliyet-tara.mjs --root <projects klasörü> --cache <önbellek.json> --day <ms> --week <ms>
 //           --month <ms> [--session <sohbet kimliği>] [--max-ms <süre bütçesi>] [--max-msgs <kayıt tavanı>]
-// Çıktı (stdout): tek satır JSON { v, at, files, bytes, bugun, hafta, ay, sohbet } ve her biri
+// Çıktı (stdout): tek satır JSON { v, at, bas, files, bytes, bugun, hafta, ay, sohbet, sohbetler } ve her biri
 // { "<model>|S" | "<model>|L": { i, o, w5, w1, r, n } } (L: istemi 100 bin tokenı aşan istek).
 //
 // Kaynak sınırları (modun şişirmemesi için): süre bütçesi (varsayılan 150 sn: dolunca kalan günlüklere sonraki geçişte
 // devam edilir, çıktıda `kismi: true`), önbellek kayıt tavanı (varsayılan 250 bin ileti: aşılırsa en eski ileti
-// düşer, çıktıda `kirpildi: <sayı>`), değişmeyen önbellek yeniden yazılmaz (diske her 3 dakikada onlarca MB yazma yok).
+// düşer, çıktıda `kirpildi: <sayı>`), değişmeyen önbellek yeniden yazılmaz (her taramada onlarca MB yazma yok).
 import { closeSync, mkdirSync, openSync, readSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync, readFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 
@@ -96,13 +96,20 @@ let dirty = false
 // `sessions`: the chats whose logs have been read whole (their cost is their whole life, so what they hold from
 // before the window stays); the last few only, so a chat that comes back after a while is read whole again.
 const SESSIONS_KEPT = 8
+// How far back the cache reaches (`cover`): chats count from slightly different moments (one knows when the week renews,
+// another does not yet), so a window that starts a little later keeps the earlier reach. Were it cut to each chat's own,
+// two chats taking turns would read every log anew each time.
+const COVER_SLACK_MS = 8 * 86_400_000
+let cover = windowStart
 let cache = { v: 1, win: windowStart, files: {}, msgs: {}, sessions: {} }
 try {
   const c = JSON.parse(readFileSync(cachePath, 'utf8'))
-  // a window that moved forward keeps what it has; one that moved back (a new month's first days may reach
-  // further back) starts over, because the files before it were skipped
-  if (c && c.v === 1 && c.files && c.msgs && c.win <= windowStart) {
+  // a window that moved back past the cache's reach (a new month's first days may) reads the logs again, because what
+  // lies before was skipped; the messages and the chats already read stay
+  if (c && c.v === 1 && c.files && c.msgs) {
     cache = c
+    if (!(c.win <= windowStart)) cache.files = {}
+    else if (windowStart - c.win <= COVER_SLACK_MS) cover = c.win
     // (an older cache named its one chat: that chat's read stands)
     cache.sessions = c.sessions && typeof c.sessions === 'object' ? c.sessions : c.sess ? { [c.sess]: Date.now() } : {}
     delete cache.sess
@@ -150,7 +157,7 @@ function take(line, chat) {
   if (!model || model.startsWith('<')) return
   const id = typeof m.id === 'string' ? m.id : typeof o.requestId === 'string' ? `r:${o.requestId}` : ''
   const t = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN
-  if (!id || !Number.isFinite(t) || (t < windowStart && chat !== session && !cache.sessions[chat])) return
+  if (!id || !Number.isFinite(t) || (t < cover && chat !== session && !cache.sessions[chat])) return
   const u = m.usage
   const cc = u.cache_creation && typeof u.cache_creation === 'object' ? u.cache_creation : undefined
   let w5 = cc ? num(cc.ephemeral_5m_input_tokens) : 0
@@ -185,7 +192,7 @@ for (const path of walk(root)) {
   }
   const chat = chatOf(path)
   // not written since the window began: nothing in it can fall inside (this chat's own logs are read whole: its cost is its whole life)
-  if (st.mtimeMs < windowStart && chat !== session) continue
+  if (st.mtimeMs < cover && chat !== session) continue
   seen.add(path)
   files++
   const prev = cache.files[path]
@@ -255,7 +262,7 @@ for (const k of Object.keys(cache.sessions).sort((a, b) => cache.sessions[b] - c
   dirty = true
 }
 for (const [k, v] of Object.entries(cache.msgs)) {
-  if (v.t < windowStart && !cache.sessions[v.s]) {
+  if (v.t < cover && !cache.sessions[v.s]) {
     delete cache.msgs[k]
     dirty = true
   }
@@ -271,10 +278,12 @@ if (ids.length > MAX_MSGS) {
   }
   dirty = true
 }
-if (cache.win !== windowStart) dirty = true
-cache.win = windowStart
+if (cache.win !== cover) dirty = true
+cache.win = cover
 
-const out = { v: 1, at: Date.now(), files, bytes, bugun: {}, hafta: {}, ay: {}, sohbet: {}, ...(partial ? { kismi: true } : {}), ...(trimmed > 0 ? { kirpildi: trimmed } : {}) }
+// `bas`: what the figures count from; `sohbetler`: every kept chat's own total, so one scan answers for all of them
+const sohbetler = Object.fromEntries(Object.keys(cache.sessions).map(s => [s, {}]))
+const out = { v: 1, at: Date.now(), bas: [dayStart, weekStart, monthStart], files, bytes, bugun: {}, hafta: {}, ay: {}, sohbet: (session && sohbetler[session]) || {}, sohbetler, ...(partial ? { kismi: true } : {}), ...(trimmed > 0 ? { kirpildi: trimmed } : {}) }
 const add = (bucket, key, r) => {
   const x = (bucket[key] ??= { i: 0, o: 0, w5: 0, w1: 0, r: 0, n: 0 })
   x.i += r.i
@@ -289,7 +298,7 @@ for (const r of Object.values(cache.msgs)) {
   if (r.t >= dayStart) add(out.bugun, key, r)
   if (r.t >= weekStart) add(out.hafta, key, r)
   if (r.t >= monthStart) add(out.ay, key, r)
-  if (session && r.s === session) add(out.sohbet, key, r)
+  if (sohbetler[r.s]) add(sohbetler[r.s], key, r)
 }
 if (dirty) {
   const tmp = `${cachePath}.${process.pid}.tmp`

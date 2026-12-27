@@ -27,7 +27,7 @@ Notes for agents and people contributing to Pixel Office (`piksel-ofis`), a Clau
 | `hooks/maliyet.ts`, `hooks/fiyat.ts`, `scripts/maliyet-tara.mjs` | Cost windows, API list prices, the token scanner (child `node` process) |
 | `hooks/cetvel.ts`, `hooks/codex.ts`, `hooks/surec.ts`, `hooks/sahiplik.ts`, `hooks/cagri.ts` | Outside runs (Kadran, Codex logs, processes), which chat owns them, open tool calls |
 | `hooks/dil.ts`, `hooks/dil-sozluk.ts`, `hooks/dil-uc.ts` | Five languages |
-| `hooks/tercih.ts`, `hooks/bekleyis.ts`, `hooks/hareket.ts`, `hooks/kaynak.ts` | Kept settings, arrival and leave times, motion clock, resource guard |
+| `hooks/kalici.ts`, `hooks/tercih.ts`, `hooks/bekleyis.ts`, `hooks/hareket.ts`, `hooks/kaynak.ts` | The store and its repair, kept settings, arrival and leave times, motion clock, resource guard |
 | `types/index.d.ts` | State types |
 | `tests/` | Test suites |
 | `docs/img/` | Pictures used by the README |
@@ -46,7 +46,7 @@ All must pass before a change is done. Do not delete tests; when behaviour chang
 
 ## Rules
 
-- `hooks/kaynak.ts` has the same logic as the copy in the usage band mod; only its `Lang` type line differs. Do not edit it here alone.
+- `hooks/kaynak.ts` follows the same rules as the resource guard in the usage band mod. Keep the two in step.
 - Interface text is Turkish first; every fixed string shown in the picture or the panels needs its entry in the other four languages (`hooks/dil.ts`, `hooks/dil-sozluk.ts`, `hooks/dil-uc.ts`). Comments and docs may be English or Turkish.
 - Art must be original. Do not add another product's mascot, logo or look-alike. Brand names may appear only as platform labels. Screenshots in `docs/img/` use this repository's own characters.
 - Characters are drawn in code on one shared canvas with the same poses (`hooks/maskot-ortak.ts`). The character follows the platform; a model with its own family gets that family's figure, an unknown one the robot (`hooks/model.ts`).

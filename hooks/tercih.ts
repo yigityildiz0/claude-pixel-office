@@ -1,16 +1,16 @@
-// Ayarlar'daki seçimlerin kalıcı kopyası: dil, hareket ve boyut. Atom sohbetindir ve yeni sohbette ilk değerine
+// Ayarlar'daki seçimlerin kalıcı kopyası: dil ve hareket. Atom sohbetindir ve yeni sohbette ilk değerine
 // döner; seçim bilgisayarındır, eklentinin deposunda durur ve her sohbetin açılışında geri gelir.
 import { atom, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 import type { UiPrefs } from '../types'
 import { DILLER, type Lang, dilOf, setLang } from './dil'
 import { DURUM } from './durum'
-import { scaleOf } from './logic'
+import { al, yaz } from './kalici'
 
 const prefsA = atom({ plugin: 'piksel-ofis', key: 'prefs' } as const, DURUM.prefs.ilk, DURUM.prefs.sekil)
 
 const TERCIH_KEY = 'tercih'
-export type Tercih = Pick<UiPrefs, 'lang' | 'motion' | 'olcek'>
+export type Tercih = Pick<UiPrefs, 'lang' | 'motion'>
 
 /** Depodan geleni süzer: tanınmayan alan ve değer yok sayılır. */
 export function tercihOf(v: unknown): Partial<Tercih> {
@@ -19,7 +19,6 @@ export function tercihOf(v: unknown): Partial<Tercih> {
   return {
     ...(DILLER.includes(o.lang as Lang) ? { lang: o.lang as Lang } : {}),
     ...(typeof o.motion === 'boolean' ? { motion: o.motion } : {}),
-    ...(typeof o.olcek === 'number' && Number.isFinite(o.olcek) ? { olcek: scaleOf({ olcek: o.olcek }) } : {}),
   }
 }
 
@@ -34,7 +33,7 @@ async function ilkDil($: EngineInterface, uygulama: () => Promise<unknown>): Pro
 
 /** Sohbet açılırken: kayıtlı seçim bu sohbetinkinin yerine geçer; dil seçilmemişse uygulamanınki kullanılır (kaydedilmez). */
 export async function loadTercih($: EngineInterface, uygulama: () => Promise<unknown>): Promise<void> {
-  const held = tercihOf(await $.store.get(TERCIH_KEY).catch(() => undefined))
+  const held = tercihOf(await al($, TERCIH_KEY))
   const lang = held.lang ?? (await ilkDil($, uygulama))
   const yeni = lang ? { ...held, lang } : held
   if (Object.keys(yeni).length === 0) return
@@ -50,9 +49,5 @@ export async function saveTercih($: EngineInterface, change: (p: UiPrefs) => Par
 
     return { ...p, ...part }
   })
-  try {
-    await $.store.set(TERCIH_KEY, { ...tercihOf(await $.store.get(TERCIH_KEY)), ...part })
-  } catch {
-    // depo yazılamadı: seçim bu sohbette geçerli kalır
-  }
+  await yaz($, TERCIH_KEY, { ...tercihOf(await al($, TERCIH_KEY)), ...part })
 }

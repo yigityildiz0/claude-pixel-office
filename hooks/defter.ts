@@ -6,6 +6,7 @@ import type { Defter, Dokunma } from '../types'
 import { sec } from './dil'
 import { DURUM } from './durum'
 import { ozelAn } from './esya-hareket'
+import { al, yaz } from './kalici'
 import { YOL_KAY, izgara, yol } from './piksel'
 import { type EsyaAdi, TAC_N } from './tepki'
 import type { Ruh } from './sozler'
@@ -20,7 +21,8 @@ const taninan = (v: unknown): Surpriz[] => (Array.isArray(v) ? SURPRIZLER.filter
 
 /** Bu dokunuşun ortaya çıkardığı sürpriz. */
 export function surprizOf(d: Pick<Dokunma, 'hedef' | 'tur' | 'n'>, ruh?: Ruh): Surpriz | undefined {
-  if (d.tur === 'kirbac') return d.n >= 5 && d.n % 5 === 0 ? 'istifa' : undefined
+  // eşyanın sürprizi elde kırbaç varken de çıkar
+  if (d.tur === 'kirbac' && !d.hedef.startsWith('esya:')) return d.n >= 5 && d.n % 5 === 0 ? 'istifa' : undefined
   if (d.tur === 'soz') return ruh !== 'patron' ? undefined : d.n >= 7 && d.n % 7 === 0 ? 'pes' : d.n % 7 === TAC_N ? 'tac' : undefined
   const ad = d.hedef.slice(5).split('#')[0] as EsyaAdi
   const o = ozelAn(ad, d.n)
@@ -31,7 +33,7 @@ export function surprizOf(d: Pick<Dokunma, 'hedef' | 'tur' | 'n'>, ruh?: Ruh): S
 
 /** Sohbet açılırken: depodaki defter bu sohbetinkiyle birleşir. */
 export async function defteriYukle($: EngineInterface): Promise<void> {
-  const eski = taninan(await $.store.get(DEPO).catch(() => undefined))
+  const eski = taninan(await al($, DEPO))
   if (eski.length) await update($, defterA, d => ({ ...d, bulunan: taninan([...d.bulunan, ...eski]) }))
 }
 /** Yeni bulunan deftere yazılır; zaten yazılıysa hiçbir şey olmaz. */
@@ -44,13 +46,8 @@ export async function bul($: EngineInterface, ad: Surpriz | undefined, at: numbe
     return yeni ? { bulunan: taninan([...d.bulunan, ad]), yeni: { ad, at } } : d
   })
   if (!yeni) return
-  try {
-    // başka sohbetin bulduğu silinmez; aynı anda bulunan iki sürpriz de birbirini ezmez
-    const eski = taninan(await $.store.get(DEPO))
-    await $.store.set(DEPO, taninan([...eski, ...(await read($, defterA)).bulunan]))
-  } catch {
-    // depo yazılamadı: bu sohbetin defterinde kalır
-  }
+  // başka sohbetin bulduğu silinmez; aynı anda bulunan iki sürpriz de birbirini ezmez
+  await yaz($, DEPO, taninan([...taninan(await al($, DEPO)), ...(await read($, defterA)).bulunan]))
 }
 
 export const defterYazisi = (d: Defter): string => `${sec('Sürprizler', 'Surprises', 'Überraschungen', 'Sorpresas', 'Surprises')} ${d.bulunan.length}/${SURPRIZLER.length}`

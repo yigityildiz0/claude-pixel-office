@@ -15,7 +15,7 @@ export type HareketAdi =
 export const TEPKI_POZU: Readonly<Partial<Record<HareketAdi, readonly [Poz, Poz, string]>>> = {
   selam: ['el1', 'el2', 's0'], asker: ['el2', 'el2', 's0'], izin: ['el1', 'el2', 's0'], soru: ['el1', 'el2', 's0'],
   gul: ['sevin', 'dur', 's0'], alkis: ['sevin', 'dur', 'h'], kutla: ['sevin', 'dur', 's0'], bitti: ['sevin', 'dur', 's0'], dans: ['yan1', 'sevin', 's0'],
-  sasir: ['el1', 'dur', 's0'], irkil: ['takil', 'takil', 's0'], hata: ['takil', 'takil', 's0'], ofla: ['uyu', 'kirp', 's0'], esne: ['kirp', 'dur', 's0'], uyu: ['uyu', 'uyu', 's0'],
+  sasir: ['el1', 'dur', 's0'], irkil: ['irkil', 'irkil', 's0'], hata: ['takil', 'takil', 's0'], ofla: ['uyu', 'kirp', 's0'], esne: ['kirp', 'dur', 's0'], uyu: ['uyu', 'uyu', 's0'],
   utan: ['kirp', 'dur', 's0'], omuz: ['dusun', 'dur', 's0'], sus: ['dusun', 'dusun', 's0'], dusun: ['dusun', 'dur', 's0'], plan: ['dusun', 'dur', 's0'],
   hizli: ['yaz1', 'yaz2', 'h'], yaz: ['yaz1', 'yaz2', 'h'], calistir: ['yaz1', 'yaz2', 'h'], oku: ['oku', 'oku', 's0'], ara: ['oku', 'dusun', 'u0'], kahve: ['kahve', 'kahve', 's0'],
   bekle: ['dusun', 'dur', 's0'], ver: ['el1', 'dur', 's0'],

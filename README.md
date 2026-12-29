@@ -162,7 +162,7 @@ At night the lamps light the desks. Under 15 % of allowance left, the room switc
 <details>
 <summary><b>Details: whose agents sit here, forecast, cost, settings</b></summary>
 
-- **Whose agents:** only the ones this chat started. Codex, Antigravity and Gemini CLI runs are found from this chat's shell calls, the tools' own session files, a light process check on Windows and, if installed, [Kadran](https://github.com/yigityildiz0/kadran). A run of another open chat shows only there.
+- **Whose agents:** only the ones this chat started. Codex, Antigravity and Gemini CLI runs are found from this chat's shell calls, the tools' own session files, a light process check on Windows and, if installed, Kadran. A run of another open chat shows only there.
 - **Allowance and forecast:** the percentages are the limit figures Claude Code reports; the shelf shows the tighter of the 5-hour and weekly windows. The forecast extends the pace of recent readings (or takes the [usage band](https://github.com/yigityildiz0/claude-usage-band)'s fresh one, so both say the same). It is an estimate.
 - **Cost:** this chat, today, this week, this month at API list prices; on a subscription it is an equivalent, not a bill. Today, week and month count all your Claude Code chats; the week starts at the weekly limit's last reset. From Kadran if present, otherwise from the engine or a local log scan that needs Node.js. Prices are in `hooks/fiyat.ts`.
 - **Plugin option** (in `/plugin`): `otomatikAc`, on by default, opens the pane when a session starts (desktop app and VS Code).
@@ -272,7 +272,6 @@ node --test scripts/maliyet-tara.test.mjs
 |---|---|
 | [claude-usage-band](https://github.com/yigityildiz0/claude-usage-band) | Limits, forecast, context and auto-compaction above the prompt box. |
 | [orkestra](https://github.com/yigityildiz0/orkestra) | A skill that picks model, effort and platform for each sub-task; here you watch them work. |
-| [kadran](https://github.com/yigityildiz0/kadran) | A tray app for AI limits; the office can read its agent and cost files. |
 | [obsidian-mindscape](https://github.com/yigityildiz0/obsidian-mindscape) | Your Obsidian vault as a 3D brain or galaxy. |
 | [obsidian-agent-pulse](https://github.com/yigityildiz0/obsidian-agent-pulse) | Which AI agent is reading or writing your vault, live. |
 | [yorunge-tema](https://github.com/yigityildiz0/yorunge-tema) | A sun-and-orbits backdrop theme for Claude Code. |
@@ -432,7 +431,7 @@ Gece masaları lambalar aydınlatır. Kalan hak %15'in altına inince oda tasarr
 <details>
 <summary><b>Ayrıntılar: kimin ajanları, tahmin, maliyet, ayar</b></summary>
 
-- **Kimin ajanları:** yalnız bu sohbetin başlattıkları. Codex, Antigravity ve Gemini CLI işleri bu sohbetin kabuk çağrılarından, araçların kendi oturum dosyalarından, Windows'ta hafif bir süreç denetiminden ve kuruluysa [Kadran](https://github.com/yigityildiz0/kadran)'dan bulunur. Açık başka bir sohbetin işi yalnız orada görünür.
+- **Kimin ajanları:** yalnız bu sohbetin başlattıkları. Codex, Antigravity ve Gemini CLI işleri bu sohbetin kabuk çağrılarından, araçların kendi oturum dosyalarından, Windows'ta hafif bir süreç denetiminden ve kuruluysa Kadran'dan bulunur. Açık başka bir sohbetin işi yalnız orada görünür.
 - **Kalan hak ve tahmin:** yüzdeler Claude Code'un bildirdiği sınır bilgisidir; raf, 5 saatlik ve haftalık pencereden daha dar olanı gösterir. Tahmin, son ölçümlerdeki hızı ileriye uzatır ([kullanım bandı](https://github.com/yigityildiz0/claude-usage-band) çalışıyorsa ikisi aynı şeyi söylesin diye onun güncel tahmini alınır). Kesin değildir.
 - **Maliyet:** bu sohbet, bugün, bu hafta, bu ay, API liste fiyatıyla; abonelikte fatura değil karşılıktır. Bugün, hafta ve ay bütün Claude Code sohbetlerini sayar; hafta, haftalık hakkın son yenilenmesinden başlar. Kadran varsa ondan, yoksa motorun tahmininden ya da Node.js isteyen yerel günlük taramasından gelir. Fiyatlar `hooks/fiyat.ts` içindedir.
 - **Eklenti ayarı** (`/plugin` içinde): `otomatikAc` varsayılan olarak açıktır; oturum başlarken paneli açar (masaüstü uygulaması ve VS Code).
@@ -542,7 +541,6 @@ node --test scripts/maliyet-tara.test.mjs
 |---|---|
 | [claude-usage-band](https://github.com/yigityildiz0/claude-usage-band) | İstem kutusunun üstünde haklar, tahmin, bağlam ve oto-sıkıştırma. |
 | [orkestra](https://github.com/yigityildiz0/orkestra) | Her alt iş için model, efor ve platform seçen skill; burada da onları çalışırken izlersin. |
-| [kadran](https://github.com/yigityildiz0/kadran) | Yapay zekâ haklarını gösteren tepsi uygulaması; ofis ajan ve maliyet dosyalarını okuyabilir. |
 | [obsidian-mindscape](https://github.com/yigityildiz0/obsidian-mindscape) | Obsidian kasanı 3B beyin ya da galaksi olarak gezersin. |
 | [obsidian-agent-pulse](https://github.com/yigityildiz0/obsidian-agent-pulse) | Kasanı o an hangi yapay zekâ ajanının okuyup yazdığını gösterir. |
 | [yorunge-tema](https://github.com/yigityildiz0/yorunge-tema) | Claude Code için güneş ve yörünge halkalarından oluşan arka plan teması. |

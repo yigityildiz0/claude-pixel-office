@@ -3,7 +3,7 @@
 # Pixel Office for Claude Code
 
 <p align="center">
-  <img src="assets/logo.svg" width="112" height="112" alt="Claude Pixel Office logo: a crowned orange pixel creature, Clawd, at a cozy desk">
+  <img src="assets/kapak-en.png" alt="Pixel Office cover: See your Claude Code agents at work." width="100%">
 </p>
 
 **A Claude Code mod that shows the work of your chat as one live pixel-art office, seen from above.**
@@ -285,6 +285,10 @@ The pixel art was made for this project. The Claude character is a fan drawing o
 ---
 
 <a id="turkce"></a>
+
+<p align="center">
+  <img src="assets/kapak-tr.png" alt="Piksel Ofis kapağı: Claude Code ajanlarını iş başında izle." width="100%">
+</p>
 
 # Claude Code için Piksel Ofis
 
